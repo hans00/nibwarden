@@ -219,6 +219,14 @@ export component Row inherits Rectangle {
             root.chosen();
             root.opened();
         }
+        // Quick access: pointing at a row selects it, as Up/Down do, so its copy buttons
+        // show without a click (a click opens the item). Only on a real move: a list
+        // scrolled by the keyboard under a still pointer keeps the keyboard's selection.
+        pointer-event(event) => {
+            if (root.actions && !root.selected && event.kind == PointerEventKind.move) {
+                root.chosen();
+            }
+        }
     }
     ContextMenuArea {
         Menu {

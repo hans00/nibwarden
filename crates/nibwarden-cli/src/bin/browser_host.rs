@@ -72,6 +72,13 @@ async fn main() -> ExitCode {
             eprintln!("nibwarden-browser-host: a message that is not JSON");
             continue;
         };
+        // The extension's newer SDK IPC (`bitwarden-ipc-message`, on a port of its own)
+        // carries no appId and is not the desktop integration nibwarden speaks. Left
+        // unanswered, its handshake times out and the extension carries on; answered
+        // with an error, the host would tell that port the desktop app went away.
+        if message.get("appId").is_none() {
+            continue;
+        }
         // One connection per message: unlocking waits for the user, and the extension may
         // ask for its status meanwhile.
         let socket = socket.clone();
