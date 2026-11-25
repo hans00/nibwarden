@@ -109,7 +109,8 @@ pub(crate) async fn password(
     let text = response.text().await.sdk("read the server's answer")?;
     let body: Value = serde_json::from_str(&text).unwrap_or_default();
     if !status.is_success() {
-        return Err(two_factor_required(&body).unwrap_or_else(|| identity_error(&body)));
+        return Err(two_factor_required(&body)
+            .unwrap_or_else(|| identity_error(status.as_u16(), &body, &text)));
     }
 
     let field = |camel: &str, pascal: &str| body.get(camel).or_else(|| body.get(pascal));
@@ -236,12 +237,15 @@ pub(crate) async fn resend_new_device_code(
         .send()
         .await
         .sdk("reach the server")?;
-    if response.status().is_success() {
+    let status = response.status();
+    if status.is_success() {
         return Ok(());
     }
     let text = response.text().await.sdk("read the server's answer")?;
     Err(identity_error(
+        status.as_u16(),
         &serde_json::from_str(&text).unwrap_or_default(),
+        &text,
     ))
 }
 
@@ -270,8 +274,21 @@ fn two_factor_required(body: &Value) -> Option<Error> {
 }
 
 /// What a refusal from the identity server means: a device to verify, a wrong code, or
-/// [`Error::Rejected`] with the server's own explanation.
-pub(crate) fn identity_error(body: &Value) -> Error {
+/// [`Error::Rejected`] with the server's own explanation. `text` is the answer as it came,
+/// for when it is not JSON (a proxy's error page, a rate limit).
+pub(crate) fn identity_error(status: u16, body: &Value, text: &str) -> Error {
+    // A refusal carries no secrets, and without this a refused login leaves no trace.
+    let error = body.get("error").and_then(Value::as_str).unwrap_or_default();
+    let description = body
+        .get("error_description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let excerpt: String = if body.is_null() {
+        text.chars().take(200).collect()
+    } else {
+        String::new()
+    };
+    tracing::warn!(status, error, description, excerpt, "the server refused the login");
     if body.get("error").and_then(|e| e.as_str()) == Some("device_error") {
         let description = body
             .get("error_description")
@@ -290,12 +307,16 @@ pub(crate) fn identity_error(body: &Value) -> Error {
         "/ErrorModel/Message",
         "/error_model/message",
         "/message",
+        "/Message",
         "/error_description",
     ]
     .iter()
-    .find_map(|pointer| body.pointer(pointer)?.as_str().filter(|m| !m.is_empty()))
-    .unwrap_or("invalid credentials");
-    Error::Rejected(message.to_owned())
+    .find_map(|pointer| body.pointer(pointer)?.as_str().filter(|m| !m.is_empty()));
+    Error::Rejected(match message {
+        Some(message) => message.to_owned(),
+        // Not a wrong password, which the server explains: say what did come back.
+        None => format!("the server refused the login without saying why (HTTP {status})"),
+    })
 }
 
 #[cfg(test)]
@@ -310,7 +331,7 @@ mod tests {
             "ErrorModel": { "Message": "new device verification required", "Object": "error" },
         });
         assert!(matches!(
-            identity_error(&required),
+            identity_error(400, &required, ""),
             Error::TwoFactorRequired(p) if p == [TwoFactorProvider::NewDevice]
         ));
         let wrong = serde_json::json!({
@@ -318,16 +339,31 @@ mod tests {
             "error_description": "Invalid New Device OTP",
             "ErrorModel": { "Message": "invalid new device otp", "Object": "error" },
         });
-        assert!(matches!(identity_error(&wrong), Error::Rejected(m) if m == WRONG_CODE));
+        assert!(matches!(identity_error(400, &wrong, ""), Error::Rejected(m) if m == WRONG_CODE));
         let password = serde_json::json!({
             "error": "invalid_grant",
             "error_description": "invalid_username_or_password",
             "ErrorModel": { "Message": "Username or password is incorrect. Try again.", "Object": "error" },
         });
         assert!(matches!(
-            identity_error(&password),
+            identity_error(400, &password, ""),
             Error::Rejected(m) if m == "Username or password is incorrect. Try again."
         ));
+        // bitwarden.com's answer to a client older than it accepts.
+        let outdated = serde_json::json!({
+            "Object": "error",
+            "Message": "Please update your app to continue using Bitwarden",
+        });
+        assert!(matches!(
+            identity_error(400, &outdated, ""),
+            Error::Rejected(m) if m.starts_with("Please update your app")
+        ));
+    }
+
+    #[test]
+    fn names_the_status_when_the_server_gives_no_reason() {
+        let page = identity_error(429, &Value::Null, "<html>Too Many Requests</html>");
+        assert!(matches!(page, Error::Rejected(m) if m.contains("HTTP 429")));
     }
 
     #[test]
