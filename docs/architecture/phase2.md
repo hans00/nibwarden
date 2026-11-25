@@ -298,13 +298,17 @@ daemon 新增兩個請求，跟登入一樣只要求是同一個使用者：
 使用者繼續用官方 Bitwarden 擴充套件（自動填入等），但擴充套件的「以生物辨識解鎖」改由 nibwarden 處理：nibwarden 取代 Bitwarden 桌面版在 native messaging 中的角色，不必在瀏覽器裡再打一次主密碼。
 
 - **註冊**：`nibwarden browser enable`（或設定視窗「瀏覽器」）在已安裝的瀏覽器寫入 native messaging host 的 manifest：名稱 `com.8bit.bitwarden`（擴充套件寫死連這個名稱），程式是 `nibwarden-browser-host`，只允許官方擴充套件（Chrome 商店、Chrome beta、Edge、Opera 的 extension origin，Firefox 的 extension id；與桌面版相同）。位置與桌面版相同：`~/.mozilla/native-messaging-hosts/`、`~/.config/{google-chrome,chromium,microsoft-edge,vivaldi,BraveSoftware/Brave-Browser,net.imput.helium}/NativeMessagingHosts/`。某個瀏覽器已登記 Bitwarden 桌面版時預設不覆蓋（`--replace` 才覆蓋），`disable` 只刪 nibwarden 自己的。Nix 每次更新路徑都會變，所以 daemon 啟動時把 nibwarden 自己的 manifest 改指向目前的程式。
-- **`nibwarden-browser-host`**：瀏覽器啟動它，stdin／stdout 是 native messaging（4 位元組本機位元組序長度＋JSON）。連得到 daemon 先送 `{"command":"connected"}`，連不到送 `disconnected` 後結束（擴充套件顯示桌面程式沒有執行），與桌面版的 `desktop_proxy` 一樣。之後每則訊息原封不動以 `browser.message` 轉給 daemon（每則一條連線：解鎖要等使用者，擴充套件同時可能查狀態），daemon 的回覆再寫回瀏覽器。協定全部在 daemon。
-- **協定**（桌面版 `biometric-message-handler.service.ts` 的那一套，bitwarden.com 目前的 `biometrics-sdk-ipc` 旗標是關的，擴充套件走這一套）：
+- **`nibwarden-browser-host`**：瀏覽器啟動它，stdin／stdout 是 native messaging（4 位元組本機位元組序長度＋JSON）。連得到 daemon 先送 `{"command":"connected"}`，連不到送 `disconnected` 後結束（擴充套件顯示桌面程式沒有執行），與桌面版的 `desktop_proxy` 一樣。之後每則 native message 原封不動以 `browser.message` 轉給 daemon（每則一條連線：解鎖要等使用者，擴充套件同時可能查狀態），daemon 的回覆再寫回瀏覽器，這套協定全部在 daemon。SDK IPC（見下）則在 host 裡跑，每個問題以 `browser.sdk` 問 daemon。
+- **舊協定**（桌面版 `biometric-message-handler.service.ts` 的那一套；`BiometricsSDKIPC` 旗標關閉時與 Safari 走這一套）：
   1. 擴充套件送 `setupEncryption`（RSA-2048 公鑰、`userId`）。`userId` 不是 nibwarden 登入的帳號時回 `wrongUserId`。否則 daemon 產生一把 64 位元組的 AES-256-CBC-HMAC 金鑰，以 RSA-OAEP（SHA-1）加密給擴充套件，存在記憶體（以擴充套件的 `appId` 為鍵，登出時清除）。
   2. 之後的訊息都是以這把金鑰加密的 type 2 EncString，內含 `timestamp`，超過 10 秒的不理。解不開或沒有這個 `appId` 時回 `invalidateEncryption`，擴充套件會重新設定。
   3. 指令：`getBiometricsStatus` → 0（可用）；`getBiometricsStatusForUser` → 同一帳號 0，否則 8（桌面程式沒有啟用）；`canEnableBiometricUnlock` → true；`authenticateWithBiometrics`（擴充套件開啟此設定時）→ 開確認視窗，回 true／false；`unlockWithBiometricsForUser` → 開確認視窗，允許後回 `userKeyB64`（使用者金鑰）。
+- **SDK IPC**（擴充套件 2026.11 起另開一個 native messaging port；bitwarden.com 開啟 `BiometricsSDKIPC` 旗標後，生物辨識只走這一套，舊協定就收不到任何請求）：
+  1. 擴充套件送 `{"type":"bitwarden-ipc-message","message":{destination,payload,topic}}`，`payload` 是位元組陣列。桌面端回 `{"type":"forwarded-bitwarden-ipc-message","originalSource":"DesktopRenderer","message":{...}}`，擴充套件以 `originalSource` 認定寄件者。
+  2. `payload` 是 SDK `bitwarden-ipc` 的封包：Noise NN 握手（沒有身分驗證，與舊協定一樣靠 Chrome 只讓登記的擴充套件連線，以及每次交出金鑰前的確認）、分段、JSON 的 RPC。host 直接用 SDK 的 `IpcClientImpl` 與 `NoiseCryptoProvider`（`bitwarden-ipc` 的 `test-support` feature 只是公開這些型別），自己只寫 stdin／stdout 的 transport；session 存在記憶體，port 斷了擴充套件會重新握手。只接受送往 `DesktopRenderer` 的訊息，來源一律當作擴充套件的 background（`BrowserBackground { id: Own }`）。
+  3. RPC（名稱與 JSON 照抄 SDK 只編給 WASM 的 `bitwarden-shared-unlock`）：`DiscoverRequest`（連線時的握手，回版本）；`GetBiometricsStatus { user_id }` → 同一帳號 `Available`，否則 `NotEnabled`（擴充套件顯示桌面程式沒有啟用）；`UnlockBiometrics { user_id }` → 開確認視窗，允許後回 `{ user_key }`（base64 的使用者金鑰，否則 null）；`AuthenticateBiometrics` → 開確認視窗，回 true／false。與舊協定共用 daemon 的確認與取金鑰。
 - **確認**：每次都問，不記住（交出的是整個密碼庫的金鑰）；不受「程式讀取密碼前詢問」關閉的影響。請求者顯示為啟動 host 的瀏覽器（peer 的 application）。nibwarden 上鎖時開「解鎖並允許」視窗：在 nibwarden 輸入主密碼，同時解鎖 nibwarden 與擴充套件。
-- **限制**：Flatpak／Snap 版瀏覽器的 manifest 位置與沙箱不同，未支援；Bitwarden 若把 `biometrics-sdk-ipc` 打開，擴充套件會改用 SDK 的 IPC 協定，需要另外實作；與 Bitwarden 桌面版同時使用時，同一個瀏覽器只能登記其中一個。
+- **限制**：Flatpak／Snap 版瀏覽器的 manifest 位置與沙箱不同，未支援；SDK IPC 只實作生物辨識，擴充套件透過它要求的其他功能（日後的 shared unlock 等）沒有回應；與 Bitwarden 桌面版同時使用時，同一個瀏覽器只能登記其中一個。
 
 ---
 

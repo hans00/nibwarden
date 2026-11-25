@@ -1,11 +1,15 @@
 //! `nibwarden-browser-host`: the native messaging host the Bitwarden browser extension
 //! starts as `com.8bit.bitwarden` (phase2.md §5.8), in place of Bitwarden's
-//! `desktop_proxy`. It passes each message from the extension to nibwardend unchanged and
-//! writes back the daemon's answer; the daemon does the protocol.
+//! `desktop_proxy`. It passes each native message from the extension to nibwardend
+//! unchanged and writes back the daemon's answer; the daemon does that protocol. The
+//! extension's newer SDK IPC runs here instead (`sdk_ipc`), asking the daemon each
+//! question.
 //!
 //! Native messaging frames are a 4-byte length in native byte order, then JSON. The
 //! browser passes the manifest path or the extension's origin as arguments; they are not
 //! needed.
+
+mod sdk_ipc;
 
 use std::{process::ExitCode, sync::Arc};
 
@@ -52,6 +56,7 @@ async fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let _ = out.send(json!({ "command": "connected" })).await;
+    let sdk = sdk_ipc::Bridge::start(out.clone(), socket.clone()).await;
 
     let mut stdin = tokio::io::stdin();
     loop {
@@ -72,10 +77,12 @@ async fn main() -> ExitCode {
             eprintln!("nibwarden-browser-host: a message that is not JSON");
             continue;
         };
-        // The extension's newer SDK IPC (`bitwarden-ipc-message`, on a port of its own)
-        // carries no appId and is not the desktop integration nibwarden speaks. Left
-        // unanswered, its handshake times out and the extension carries on; answered
-        // with an error, the host would tell that port the desktop app went away.
+        // The extension's newer SDK IPC, on a port of its own.
+        if sdk.deliver(&message) {
+            continue;
+        }
+        // Neither protocol: answered with an error, the host would tell the extension the
+        // desktop app went away.
         if message.get("appId").is_none() {
             continue;
         }

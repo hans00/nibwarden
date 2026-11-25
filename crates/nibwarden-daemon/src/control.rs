@@ -615,6 +615,9 @@ impl Connection {
             Request::BrowserMessage { message } => {
                 crate::browser::handle(&daemon, &self.peer, message).await
             }
+            Request::BrowserSdk { call } => {
+                crate::browser::handle_sdk(&daemon, &self.peer, call).await
+            }
         }
     }
 

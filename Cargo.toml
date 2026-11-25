@@ -19,6 +19,9 @@ bitwarden-api-api = { git = "https://github.com/bitwarden/sdk-internal", rev = "
 bitwarden-core = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef", features = ["internal"] }
 bitwarden-crypto = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
 bitwarden-encoding = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
+# `test-support` only makes public the transport and Noise types a native host needs to
+# run the extension's SDK IPC (nibwarden-browser-host); it changes no behaviour.
+bitwarden-ipc = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef", features = ["test-support"] }
 bitwarden-generators = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
 bitwarden-exporters = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
 bitwarden-importers = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }

@@ -207,6 +207,10 @@ pub enum Request {
     /// extension, or null for none.
     #[serde(rename = "browser.message")]
     BrowserMessage { message: serde_json::Value },
+    /// The browser extension's biometrics over its newer SDK IPC: `nibwarden-browser-host`
+    /// runs that protocol and asks the daemon each question. Result: see [`BrowserCall`].
+    #[serde(rename = "browser.sdk")]
+    BrowserSdk { call: BrowserCall },
     /// A website's icon, from the account's server's icon service (phase2.md §12.19).
     /// Needs no unlocked vault: only the domain is sent. Result: [`IconResult`].
     /// Unlocks with the PIN set in the settings window (`auth.set_pin`); works once the
@@ -264,12 +268,28 @@ impl Request {
             Self::VaultExport { .. } => "vault.export",
             Self::VaultImport { .. } => "vault.import",
             Self::BrowserMessage { .. } => "browser.message",
+            Self::BrowserSdk { .. } => "browser.sdk",
             Self::ItemIcon { .. } => "item.icon",
             Self::UnlockPin { .. } => "auth.unlock_pin",
             Self::UnlockSystem => "auth.unlock_system",
             Self::SetPin { .. } => "auth.set_pin",
         }
     }
+}
+
+/// A question from the browser extension's biometrics (`browser.sdk`), on behalf of the
+/// extension's account `user_id`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BrowserCall {
+    /// Can the extension unlock through nibwarden? Result: bool, whether nibwarden is
+    /// logged in to that account.
+    Status { user_id: String },
+    /// Asks the user, then hands over the account's key. Result: the user key in base64,
+    /// or null when refused or for another account.
+    Unlock { user_id: String },
+    /// Asks the user to confirm it is them. Result: bool.
+    Verify,
 }
 
 /// `{ "v": 1, "id": 42, "result": ... }` or `{ "v": 1, "id": 42, "error": { ... } }`

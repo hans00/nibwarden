@@ -19,10 +19,12 @@ path = "src/bin/ssh_sign.rs"
 
 [[bin]]
 name = "nibwarden-browser-host"
-path = "src/bin/browser_host.rs"
+path = "src/bin/browser_host/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
+# The browser extension's SDK IPC (Noise sessions, fragments, RPC), in the browser host.
+bitwarden-ipc = { workspace = true }
 clap = { workspace = true }
 nibwarden-config = { workspace = true }
 nibwarden-ipc = { workspace = true }

@@ -12,11 +12,12 @@ use std::{
 
 use nibwarden_core::BrowserChannel;
 use nibwarden_ipc::{
-    ErrorBody, ErrorCode, LockState,
+    BrowserCall, ErrorBody, ErrorCode, LockState,
     prompt::{Access, Action, BrowserUse, Scope},
 };
 use nibwarden_platform::peer::Peer;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use crate::{
     approvals::{Approvals, requester},
@@ -122,21 +123,9 @@ pub async fn handle(daemon: &Arc<Daemon>, peer: &Peer, outer: Value) -> Result<V
             reply["response"] = json!(confirm(daemon, peer, BrowserUse::Verify).await);
         }
         "unlockWithBiometricsForUser" => {
-            let ours = user_id.is_some() && logged_in_user(daemon).await.as_deref() == user_id;
-            let key = if ours && confirm(daemon, peer, BrowserUse::Unlock).await {
-                match daemon.in_use().await?.user_key().await {
-                    Ok(key) => Some(key),
-                    Err(e) => {
-                        tracing::warn!(error = %e, "cannot read the user key");
-                        None
-                    }
-                }
-            } else {
-                None
-            };
+            let key = unlock_key(daemon, peer, user_id).await?;
             reply["response"] = json!(key.is_some());
             if let Some(key) = key {
-                tracing::info!(peer = peer.describe(), "browser extension unlocked");
                 reply["userKeyB64"] = json!(key.as_str());
             }
         }
@@ -155,6 +144,52 @@ pub async fn handle(daemon: &Arc<Daemon>, peer: &Peer, outer: Value) -> Result<V
         channel.seal(&reply.to_string()).map_err(to_ipc)?
     };
     Ok(json!({ "appId": app_id, "messageId": message_id, "message": sealed }))
+}
+
+/// Answers the extension's biometrics over its newer SDK IPC, which
+/// `nibwarden-browser-host` speaks: the same questions as the native messages above,
+/// without their channel (the SDK encrypts its own).
+pub async fn handle_sdk(
+    daemon: &Arc<Daemon>,
+    peer: &Peer,
+    call: BrowserCall,
+) -> Result<Value, ErrorBody> {
+    Ok(match call {
+        BrowserCall::Status { user_id } => {
+            json!(logged_in_user(daemon).await.as_deref() == Some(user_id.as_str()))
+        }
+        BrowserCall::Unlock { user_id } => {
+            json!(unlock_key(daemon, peer, Some(&user_id)).await?.as_deref())
+        }
+        BrowserCall::Verify => json!(confirm(daemon, peer, BrowserUse::Verify).await),
+    })
+}
+
+/// The account's key for the extension of `user_id`, once the user allowed it; `None` for
+/// another account or when refused.
+async fn unlock_key(
+    daemon: &Arc<Daemon>,
+    peer: &Peer,
+    user_id: Option<&str>,
+) -> Result<Option<Zeroizing<String>>, ErrorBody> {
+    let ours = user_id.is_some() && logged_in_user(daemon).await.as_deref() == user_id;
+    if !ours {
+        tracing::info!("browser extension of another account");
+        return Ok(None);
+    }
+    if !confirm(daemon, peer, BrowserUse::Unlock).await {
+        return Ok(None);
+    }
+    match daemon.in_use().await?.user_key().await {
+        Ok(key) => {
+            tracing::info!(peer = peer.describe(), "browser extension unlocked");
+            Ok(Some(key))
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "cannot read the user key");
+            Ok(None)
+        }
+    }
 }
 
 /// Asks the user, every time: unlocking hands the extension the vault's key. On a locked
