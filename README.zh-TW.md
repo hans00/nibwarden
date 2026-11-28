@@ -87,6 +87,22 @@ nibwarden get GitHub -f totp
 
 設定存在 `~/.config/nibwarden/config.toml`，也可以在設定視窗修改。所有指令與選項見 `man nibwarden`。
 
+## AI agent
+
+[`nibwarden` skill](plugins/nibwarden/skills/nibwarden/SKILL.md) 教 coding agent（Claude
+Code、Codex、OpenClaw 等會讀 `SKILL.md` 的工具）怎麼用 CLI：先找項目、用 `nibwarden run`
+與 `nw://` 參照讓秘密不出現在對話紀錄裡、確認視窗與結束碼的意思，以及哪些事要留給你自己做（主密碼、登入、匯出）。
+
+```sh
+npx skills add hans00/nibwarden                 # `skills` 支援的任何 agent
+claude plugin marketplace add hans00/nibwarden  # Claude Code
+claude plugin install nibwarden@nibwarden
+codex plugin marketplace add hans00/nibwarden   # Codex
+codex plugin add nibwarden@nibwarden
+```
+
+OpenClaw 可以把 `plugins/nibwarden/skills/nibwarden` 複製到它的 skills 目錄，或用 `npx skills add`。
+
 ## 安全性
 
 - 密碼庫的金鑰只存在 daemon 的記憶體中，並在系統允許的範圍內防止被 core dump 或被其他程式追蹤。

@@ -127,6 +127,25 @@ Or open **nibwarden** from your applications menu and sign in there.
 Settings live in `~/.config/nibwarden/config.toml` and can be changed in the settings
 window. See `man nibwarden` for every command and option.
 
+## AI agents
+
+The [`nibwarden` skill](plugins/nibwarden/skills/nibwarden/SKILL.md) teaches coding agents
+(Claude Code, Codex, OpenClaw and others that read `SKILL.md`) how to use the CLI: finding
+items, `nibwarden run` with `nw://` references so secrets stay out of the transcript, what
+the approval window and the exit codes mean, and what to leave to you (the master
+password, logging in, exports).
+
+```sh
+npx skills add hans00/nibwarden                 # any agent supported by `skills`
+claude plugin marketplace add hans00/nibwarden  # Claude Code
+claude plugin install nibwarden@nibwarden
+codex plugin marketplace add hans00/nibwarden   # Codex
+codex plugin add nibwarden@nibwarden
+```
+
+For OpenClaw, copy `plugins/nibwarden/skills/nibwarden` into its skills directory, or use
+`npx skills add`.
+
 ## Security
 
 - The vault's keys exist only in the daemon's memory, which is protected from core dumps

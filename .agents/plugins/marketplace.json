@@ -1,0 +1,12 @@
+{
+  "name": "nibwarden",
+  "interface": { "displayName": "nibwarden" },
+  "plugins": [
+    {
+      "name": "nibwarden",
+      "source": { "source": "local", "path": "./plugins/nibwarden" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

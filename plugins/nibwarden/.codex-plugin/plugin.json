@@ -1,0 +1,39 @@
+{
+  "name": "nibwarden",
+  "version": "0.1.0",
+  "description": "Teaches the agent to read secrets, one-time codes and SSH keys from a Bitwarden / Vaultwarden vault through the nibwarden CLI, with the user approving in nibwarden's window.",
+  "author": {
+    "name": "Hans",
+    "url": "https://github.com/hans00"
+  },
+  "homepage": "https://github.com/hans00/nibwarden",
+  "repository": "https://github.com/hans00/nibwarden",
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "nibwarden",
+    "bitwarden",
+    "vaultwarden",
+    "password-manager",
+    "secrets",
+    "totp",
+    "ssh-agent"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "nibwarden",
+    "shortDescription": "Use the nibwarden password manager CLI",
+    "longDescription": "Read passwords, API keys and one-time codes from a Bitwarden or Vaultwarden vault through nibwarden, inject them into commands with nibwarden run and nw:// references without printing them, generate passwords, and use the vault's SSH keys. The user approves reads in nibwarden's desktop window; the agent never handles the master password.",
+    "developerName": "Hans",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Instructions"
+    ],
+    "websiteURL": "https://github.com/hans00/nibwarden",
+    "defaultPrompt": [
+      "Run the migrations with the database password from nibwarden.",
+      "Get the GitHub one-time code from nibwarden."
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

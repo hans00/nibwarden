@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "nibwarden",
+  "description": "Agent skills for nibwarden, a Bitwarden-compatible password manager for the Linux desktop.",
+  "owner": { "name": "Hans", "url": "https://github.com/hans00" },
+  "plugins": [
+    {
+      "name": "nibwarden",
+      "source": "./plugins/nibwarden",
+      "description": "Use the nibwarden CLI: read secrets and TOTP codes, run commands with nw:// references, generate passwords, use vault SSH keys.",
+      "category": "security"
+    }
+  ]
+}
