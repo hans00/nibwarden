@@ -112,6 +112,9 @@ enum Command {
         name: String,
         #[arg(long)]
         private_key_file: PathBuf,
+        /// A folder id, as printed by `add-folder`.
+        #[arg(long)]
+        folder_id: Option<String>,
     },
 }
 
@@ -226,6 +229,7 @@ async fn main() -> Result<()> {
             let query = ItemQuery {
                 folder: None,
                 item: &id,
+                within: None,
             };
             let read_back = account.read_field(query, "password").await?;
             if *read_back.value != secret {
@@ -282,12 +286,14 @@ async fn main() -> Result<()> {
         Command::AddSshKey {
             name,
             private_key_file,
+            folder_id,
         } => {
             let pem = std::fs::read_to_string(&private_key_file)
                 .with_context(|| format!("reading {}", private_key_file.display()))?;
             let account = Account::load(store).await?.context("not logged in")?;
             account.unlock_with_password(&read_password()?).await?;
-            println!("{}", account.import_ssh_key(&name, &pem).await?);
+            let folder = folder_id.as_deref();
+            println!("{}", account.import_ssh_key(&name, &pem, folder).await?);
             Ok(())
         }
         Command::OpenSend { link, out } => open_send(&link, out.as_deref()).await,

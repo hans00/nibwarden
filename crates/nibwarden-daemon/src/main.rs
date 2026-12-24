@@ -5,6 +5,7 @@ mod browser;
 mod control;
 mod daemon;
 mod error;
+mod grants;
 mod item_data;
 mod prompt_broker;
 mod push_sync;
@@ -25,11 +26,18 @@ use nibwarden_platform::{
     transport::Listener,
 };
 
-use crate::daemon::{Config, Daemon};
+use crate::{
+    control::Clients,
+    daemon::{Config, Daemon},
+};
 
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
+    /// Serve this profile: a separate account with its own settings, data and sockets
+    /// [default: $NIBWARDEN_PROFILE].
+    #[arg(long)]
+    profile: Option<String>,
     /// Where the session and encrypted vault cache live
     /// [default: $XDG_DATA_HOME/nibwarden].
     #[arg(long, env = "NIBWARDEN_DATA_DIR")]
@@ -43,6 +51,10 @@ struct Args {
     /// Do not serve the SSH agent.
     #[arg(long, conflicts_with = "ssh_agent_socket")]
     no_ssh_agent: bool,
+    /// Also listen here for programs of any user that hold a grant (`nibwarden grant`); the
+    /// directory must exist, and its permissions decide who can connect.
+    #[arg(long, env = "NIBWARDEN_GRANT_SOCKET")]
+    grant_socket: Option<PathBuf>,
     /// The `nibwarden-gui` binary for unlock windows [default: next to nibwardend].
     #[arg(long, env = "NIBWARDEN_GUI")]
     gui: Option<PathBuf>,
@@ -69,6 +81,10 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
+    if let Some(profile) = &args.profile {
+        paths::select_profile(profile)?;
+    }
+    let profile = paths::profile()?;
     let data_dir = match args.data_dir {
         Some(dir) => dir,
         None => paths::data_dir().context("no data directory; pass --data-dir")?,
@@ -109,6 +125,14 @@ async fn main() -> Result<()> {
         ),
         None => None,
     };
+    let grant_listener = match &args.grant_socket {
+        Some(path) => Some(
+            Listener::bind_shared(path)
+                .await
+                .with_context(|| format!("cannot listen on {}", path.display()))?,
+        ),
+        None => None,
+    };
     let store = Store::open(&data_dir)?;
     let daemon = Daemon::start(store, config, nibwarden_config::load()).await?;
     tracing::info!(socket = %socket.display(), data_dir = %data_dir.display(), "listening");
@@ -117,7 +141,10 @@ async fn main() -> Result<()> {
     }
     // The browsers may name the browser host of an older installation (a Nix store path
     // changes with every update).
-    if let Ok(exe) = std::env::current_exe() {
+    // They use the default profile's daemon.
+    if profile.is_none()
+        && let Ok(exe) = std::env::current_exe()
+    {
         let host = exe.with_file_name("nibwarden-browser-host");
         if host.exists()
             && let Err(e) = nibwarden_platform::native_messaging::refresh(&host)
@@ -135,9 +162,20 @@ async fn main() -> Result<()> {
         }
     };
 
+    let granted = {
+        let daemon = daemon.clone();
+        async move {
+            match grant_listener {
+                Some(listener) => control::serve(daemon, listener, Clients::Granted).await,
+                None => std::future::pending().await,
+            }
+        }
+    };
+
     // Dropping the listeners at the end of the select removes their sockets.
     tokio::select! {
-        () = control::serve(daemon.clone(), listener) => {}
+        () = control::serve(daemon.clone(), listener, Clients::Owner) => {}
+        () = granted => {}
         () = agent => {}
         () = daemon.clone().run_timers() => {}
         () = lock_on_session_events(daemon.clone()) => {}

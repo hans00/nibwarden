@@ -43,6 +43,16 @@ impl Peer {
         }
     }
 
+    /// Whoever connected, of any user, for a socket that authenticates its clients itself.
+    /// Counts as remote: no window may appear for it. `None` if it is gone already.
+    pub fn identify_any(stream: &Stream) -> Option<Self> {
+        let (pid, exe) = imp::identify_any(&stream.0).ok()?;
+        let mut peer = Self::synthetic(0, exe);
+        peer.pid = pid;
+        peer.remote_session = true;
+        Some(peer)
+    }
+
     /// A peer that was never connected, for tests of code that takes a `Peer`.
     pub fn synthetic(pid: i32, exe: Option<PathBuf>) -> Self {
         Self {
@@ -113,6 +123,13 @@ mod imp {
 
     /// `SO_PEERPIDFD` (Linux 6.5+): a pidfd for the process that called `connect()`.
     const SO_PEERPIDFD: libc::c_int = 77;
+
+    /// Process id, and executable if we may see it (another user's we may not).
+    pub fn identify_any(stream: &UnixStream) -> io::Result<(Option<i32>, Option<PathBuf>)> {
+        let pid = stream.peer_cred()?.pid();
+        let exe = pid.and_then(|p| fs::read_link(format!("/proc/{p}/exe")).ok());
+        Ok((pid, exe))
+    }
 
     pub fn identify_owner(stream: &UnixStream) -> io::Result<Option<Peer>> {
         let cred = stream.peer_cred()?;
@@ -290,6 +307,12 @@ mod imp {
         fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match *self {}
         }
+    }
+
+    pub fn identify_any(
+        stream: &crate::transport::imp::Stream,
+    ) -> io::Result<(Option<i32>, Option<std::path::PathBuf>)> {
+        match *stream {}
     }
 
     pub fn identify_owner(stream: &crate::transport::imp::Stream) -> io::Result<Option<Peer>> {

@@ -5,6 +5,8 @@ nibwarden \- command-line client for the nibwarden vault daemon
 .B nibwarden
 .RB [ \-\-socket
 .IR path ]
+.RB [ \-\-profile
+.IR name ]
 .I command
 .RI [ options ]
 .SH DESCRIPTION
@@ -125,6 +127,28 @@ after it) is refused and the git config left as it was.
 \fB\-\-remove\fR stops that in the global git config (the allowed signers stay, so
 earlier commits still verify).
 The settings window does the same for the global git config.
+.TP
+.B ssh serve \-\-listen \fIsocket\fR
+Serve an SSH agent on
+.I socket
+until stopped, with the SSH keys a grant or access token gives access to
+(see
+.BR "UNATTENDED PROGRAMS" ).
+Signs without asking.
+.I socket
+must be in a directory only you can open.
+.SS Grants
+.TP
+.B grant create \fIname\fR \fB\-\-folder\fR \fIfolder\fR... [\fB\-\-expires\-days\fR \fIn\fR] [\fB\-\-password\-stdin\fR]
+Make a grant to read the items in the folders (names or ids), and print its token, once.
+Asks for the master password.
+Folders nested in a folder are not included; items moved into it later are.
+.TP
+.B grant list \fR[\fB\-\-json\fR]
+List the grants in force, never their tokens.
+.TP
+.B grant revoke \fIgrant\fR
+End a grant, by name or id. It stops working at once.
 .SS Browser extension
 .TP
 .B browser enable \fR[\fB\-\-replace\fR]
@@ -171,7 +195,75 @@ The file is created readable only by you; an existing file is replaced only with
 Add the items of a Bitwarden JSON or CSV export (also password-protected)
 or of a KeePass database (.kdbx) to the vault.
 The format is detected; the file's password is asked for when it has one.
+.SH UNATTENDED PROGRAMS
+Agents and services have nobody there to approve what they read.
+Give each one a grant or an access token, in its environment or a file; never on the
+command line, which other users can see.
+A variable that is set but empty or wrong is an error, never a fallback to your own access.
+.SS Grant
+.B NIBWARDEN_GRANT
+holds a token from
+.BR "grant create" .
+The program reads the items in the grant's folders without being asked about, through
+.BR nibwardend ,
+which must be unlocked; nothing else in the vault exists for it, and it can change nothing.
+Items that ask for the master password again are refused.
+.B status\fR, \fBlist\fR, \fBget\fR, \fBread\fR, \fBtotp\fR, \fBrun\fR, \fBgenerate\fR, \fBssh list\fR and \fBssh serve
+work with one.
+The token names its profile, so several agents with several accounts need only a
+variable each.
+.PP
+A program running as you that drops the variable is treated as any other program of yours.
+Set
+.B without_window = \(dqdeny\(dq
+(and leave
+.B read_secret = \(dqask\(dq\fR)
+so that it gets nothing then.
+For a boundary the program cannot get around, run it as another user and give it the
+.B \-\-grant\-socket
+of
+.BR nibwardend (1).
+.SS Access token
+.B NIBWARDEN_ACCESS_TOKEN
+holds an access token of a Bitwarden Secrets Manager machine account.
+Secrets are read from the server directly, without
+.BR nibwardend ,
+a vault or a master password; the projects the machine account can read decide the scope.
+In
+.B nw://
+references the project takes the place of the folder, and the field is
+.BR value " (or " password ),
+.BR note " or " name .
+A secret whose value is an
+.B otpauth://
+URI or a base32 key also has
+.BR totp ,
+one whose value is an SSH private key has
+.BR private_key ", " public_key " and " fingerprint .
+.B status\fR, \fBlist\fR, \fBget\fR, \fBread\fR, \fBtotp\fR, \fBrun\fR and \fBssh serve
+work with one.
+.B run
+does not pass the token on to the command, where
+.B nibwarden
+then refuses to work.
 .SH OPTIONS
+.TP
+.BI \-\-profile " name"
+Use another, separate nibwarden: its own daemon
+.RB ( nibwardend@ \fIname\fB.service ),
+account, settings and sockets.
+Letters, digits, \- and _.
+.TP
+.BI \-\-grant\-file " file"
+Read the grant from a file.
+.TP
+.BI \-\-access\-token\-file " file"
+Read the access token from a file.
+.TP
+.BI \-\-access\-token\-server " server"
+The access token's server:
+.BR bitwarden.com " (the default), " bitwarden.eu ,
+or the URL of a self-hosted one.
 .TP
 .BI \-\-socket " path"
 The daemon's control socket.
@@ -184,7 +276,20 @@ Read passwords from lines of stdin instead of the terminal.
 Same as \fB\-\-socket\fR.
 Default:
 .IR $XDG_RUNTIME_DIR/nibwarden/daemon.sock .
+.TP
+.B NIBWARDEN_PROFILE
+Same as \fB\-\-profile\fR.
+.TP
+.B NIBWARDEN_GRANT\fR, \fBNIBWARDEN_ACCESS_TOKEN
+A grant or an access token, see
+.BR "UNATTENDED PROGRAMS" .
+.TP
+.B NIBWARDEN_GRANT_FILE\fR, \fBNIBWARDEN_ACCESS_TOKEN_FILE\fR, \fBNIBWARDEN_ACCESS_TOKEN_SERVER
+Same as \fB\-\-grant\-file\fR, \fB\-\-access\-token\-file\fR and \fB\-\-access\-token\-server\fR.
 .SH FILES
+With a profile, its files are in
+.I profiles/NAME
+below the directory named here.
 .TP
 .I ~/.config/nibwarden/config.toml
 Settings, also changed in the settings window.
@@ -223,7 +328,8 @@ enabled = false           # system tray icon, started at login
 .fi
 .RE
 .SH EXIT STATUS
-0 on success; 3 when the vault is locked (and could not be unlocked), 4 when not logged in;
+0 on success; 3 when the vault is locked (and could not be unlocked), 4 when not logged in or the access
+token is refused;
 2 on a usage error; 1 on any other error.
 .SH EXAMPLES
 .nf
@@ -231,6 +337,7 @@ nibwarden login \-\-email me@example.com
 nibwarden get GitHub \-f totp
 DB_PASSWORD=nw://Work/Database/password nibwarden run \-\- ./server
 nibwarden export \-o vault.json
+NIBWARDEN_GRANT=$(nibwarden grant create bot \-\-folder Agents) my\-agent
 .fi
 .SH SEE ALSO
 .BR nibwardend (1),

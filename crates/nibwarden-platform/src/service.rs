@@ -22,11 +22,19 @@ pub fn starts_at_login() -> bool {
 mod imp {
     use std::process::Command;
 
+    /// The unit of the profile in use (packaging/systemd).
+    fn unit() -> std::io::Result<String> {
+        Ok(match crate::paths::profile()? {
+            Some(name) => format!("nibwardend@{name}.service"),
+            None => "nibwardend.service".to_owned(),
+        })
+    }
+
     /// `systemctl --user enable` (the unit is wanted by default.target).
     pub fn set_start_at_login(on: bool) -> std::io::Result<()> {
         let verb = if on { "enable" } else { "disable" };
         let out = Command::new("systemctl")
-            .args(["--user", verb, "nibwardend.service"])
+            .args(["--user", verb, &unit()?])
             .output()?;
         if !out.status.success() {
             return Err(std::io::Error::other(format!(
@@ -38,16 +46,18 @@ mod imp {
     }
 
     pub fn starts_at_login() -> bool {
-        Command::new("systemctl")
-            .args(["--user", "is-enabled", "--quiet", "nibwardend.service"])
-            .status()
-            .is_ok_and(|s| s.success())
+        unit().is_ok_and(|unit| {
+            Command::new("systemctl")
+                .args(["--user", "is-enabled", "--quiet", &unit])
+                .status()
+                .is_ok_and(|s| s.success())
+        })
     }
 
-    /// `systemctl --user start nibwardend.service` (packaging/systemd).
     pub async fn start_daemon() -> bool {
+        let Ok(unit) = unit() else { return false };
         tokio::process::Command::new("systemctl")
-            .args(["--user", "start", "nibwardend.service"])
+            .args(["--user", "start", &unit])
             .status()
             .await
             .is_ok_and(|s| s.success())

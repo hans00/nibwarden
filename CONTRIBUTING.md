@@ -30,9 +30,12 @@ dark, in English and Chinese.
   `cfg(target_os)`. Other systems compile against stubs; CI checks that they still do
   (locally: `cargo xtask check --target <triple>`).
 - **Only the daemon holds keys.** The GUI and the CLI never see the vault's keys; secrets
-  pass through them only when the user asked for one, held in `Zeroizing` types.
+  pass through them only when the user asked for one, held in `Zeroizing` types. The
+  exception is a Secrets Manager access token, which the CLI uses by itself: it is not the
+  vault's, and unattended machines have no daemon.
 - **Ask before use.** Any new way for a program to get a secret goes through the approval
-  rules in `crates/nibwarden-daemon/src/approvals.rs`.
+  rules in `crates/nibwarden-daemon/src/approvals.rs`, or through a grant
+  (`grants.rs`), which the user approved with the master password beforehand.
 - **Text shown to users** is translated: Slint strings with `@tr(...)`, translations in
   `crates/nibwarden-gui/lang/*/LC_MESSAGES/nibwarden-gui.po`. The daemon sends codes,
   not sentences, so the windows can word them.

@@ -1,8 +1,9 @@
 //! `nibwarden`: talks to `nibwardend` over the control socket (phase1.md §7). Secrets
-//! are only ever read from the terminal (or stdin with `--password-stdin`), never argv.
+//! are only ever read from the terminal (or stdin with `--password-stdin`), never argv;
+//! grants and access tokens come from the environment or a file.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     ffi::OsString,
     io::{BufRead as _, IsTerminal as _, Write as _},
     path::PathBuf,
@@ -12,16 +13,23 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
-use nibwarden_cli::{call_vault, connect};
+use nibwarden_cli::{call_vault, connect_with};
 use nibwarden_ipc::{
-    Client, ClientError, ErrorCode, ItemInfo, ItemListResult, LockState, PassphraseParams,
-    PasswordParams, Reference, Request, SshKeyEntry, SshListResult, StatusResult, SyncResult,
-    TotpResult, TwoFactorProvider, ValueResult,
+    Client, ClientError, ErrorCode, GrantToken, ItemInfo, ItemListResult, LockState,
+    PassphraseParams, PasswordParams, Reference, Request, SshKeyEntry, SshListResult, StatusResult,
+    SyncResult, TotpResult, TwoFactorProvider, ValueResult,
 };
-use nibwarden_platform::{process, terminal};
+use nibwarden_platform::{
+    paths::{self, PROFILE_VAR, select_profile},
+    process, terminal,
+};
 use zeroize::Zeroizing;
 
+mod access;
+mod grant;
+mod machine;
 mod send;
+mod ssh_serve;
 mod transfer;
 
 #[derive(Parser)]
@@ -30,6 +38,12 @@ struct Cli {
     /// Control socket of nibwardend [default: $XDG_RUNTIME_DIR/nibwarden/daemon.sock].
     #[arg(long, global = true, env = "NIBWARDEN_SOCKET")]
     socket: Option<PathBuf>,
+    /// Use this profile: a separate account with its own daemon and settings [default:
+    /// $NIBWARDEN_PROFILE, or the one a grant is from].
+    #[arg(long, global = true)]
+    profile: Option<String>,
+    #[command(flatten)]
+    access: access::AccessArgs,
     #[command(subcommand)]
     command: Command,
 }
@@ -159,6 +173,11 @@ enum Command {
         #[command(subcommand)]
         command: SshCommand,
     },
+    /// Let agents and services read the items in some folders without asking.
+    Grant {
+        #[command(subcommand)]
+        command: grant::GrantCommand,
+    },
     /// Let the Bitwarden browser extension unlock with nibwarden, in place of Bitwarden's
     /// desktop app (its "Unlock with biometrics").
     Browser {
@@ -207,6 +226,13 @@ enum SshCommand {
         /// Read the master password from the first line of stdin instead of the terminal.
         #[arg(long)]
         password_stdin: bool,
+    },
+    /// Serve an SSH agent with the keys a grant or access token gives access to, until
+    /// stopped. Signs without asking.
+    Serve {
+        /// The agent's socket (SSH_AUTH_SOCK), in a directory only you can open.
+        #[arg(long)]
+        listen: PathBuf,
     },
     /// Make ssh use nibwarden's agent (an IdentityAgent block in ~/.ssh/config).
     AgentSetup {
@@ -259,6 +285,13 @@ async fn main() -> ExitCode {
             match e.downcast_ref::<ClientError>() {
                 Some(ClientError::Remote(r)) if r.code == ErrorCode::Locked => ExitCode::from(3),
                 Some(ClientError::Remote(r)) if r.code == ErrorCode::LoggedOut => ExitCode::from(4),
+                None if matches!(
+                    e.downcast_ref::<nibwarden_core::Error>(),
+                    Some(nibwarden_core::Error::Rejected(_))
+                ) =>
+                {
+                    ExitCode::from(4)
+                }
                 _ => ExitCode::FAILURE,
             }
         }
@@ -266,11 +299,36 @@ async fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<()> {
+    let access = cli.access.read()?;
+    let grant = match &access {
+        access::Access::Grant(token) => Some(token),
+        _ => None,
+    };
+    // The grant leads to its own profile, unless told otherwise.
+    let profile = cli.profile.as_deref().or_else(|| {
+        std::env::var_os(PROFILE_VAR)
+            .is_none()
+            .then(|| grant?.profile.as_deref())
+            .flatten()
+    });
+    if let Some(profile) = profile {
+        select_profile(profile)?;
+    }
+    paths::profile()?;
     // Quick access talks to the daemon itself.
     if let Command::Browser { command } = &cli.command {
         return browser(command);
     }
-    let mut client = connect(cli.socket.as_deref(), "nibwarden-cli").await?;
+    if let Command::Ssh {
+        command: SshCommand::Serve { listen },
+    } = &cli.command
+    {
+        return ssh_serve::run(access, cli.socket, listen).await;
+    }
+    if let access::Access::Machine(login) = &access {
+        return machine::run(login, cli.command).await;
+    }
+    let mut client = connect_with(cli.socket.as_deref(), "nibwarden-cli", grant).await?;
     match cli.command {
         Command::Status { json } => {
             let status: StatusResult = client.call(Request::Status).await?;
@@ -405,7 +463,9 @@ async fn run(cli: Cli) -> Result<()> {
                 eprintln!("(valid for {}s)", result.remaining);
             }
         }
-        Command::Run { env_file, command } => run_command(&mut client, &env_file, &command).await?,
+        Command::Run { env_file, command } => {
+            run_command(&mut client, grant, &env_file, &command).await?;
+        }
         Command::Generate {
             length,
             special,
@@ -439,7 +499,11 @@ async fn run(cli: Cli) -> Result<()> {
             let result: ValueResult = client.call(request).await?;
             print_secret(&result.value, false)?;
         }
-        Command::Browser { .. } => unreachable!("handled above"),
+        Command::Browser { .. }
+        | Command::Ssh {
+            command: SshCommand::Serve { .. },
+        } => unreachable!("handled above"),
+        Command::Grant { command } => grant::run(&mut client, command).await?,
         Command::Ssh {
             command: SshCommand::Authorize { password_stdin },
         } => {
@@ -685,10 +749,39 @@ fn print_secret(value: &str, no_newline: bool) -> Result<()> {
 /// replaces this process with `command`.
 async fn run_command(
     client: &mut Client,
+    grant: Option<&GrantToken>,
     env_files: &[PathBuf],
     command: &[OsString],
 ) -> Result<()> {
-    let mut env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let mut env = child_env(grant, env_files)?;
+    let mut resolved = HashMap::<String, Zeroizing<String>>::new();
+    for (name, text, reference) in references(&env)? {
+        if let Entry::Vacant(entry) = resolved.entry(text) {
+            let result: ValueResult = call_vault(client, reference_request(&reference))
+                .await
+                .with_context(|| format!("resolving ${name}"))?;
+            entry.insert(result.value);
+        }
+    }
+    fill_in(&mut env, &resolved);
+    drop(resolved);
+    exec(env, command)
+}
+
+/// The environment for a command: ours, then the `--env-file`s.
+fn child_env(
+    grant: Option<&GrantToken>,
+    env_files: &[PathBuf],
+) -> Result<Vec<(OsString, OsString)>> {
+    let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
+        // The command gets the secrets it was given, not the means to read all others.
+        .filter(|(key, _)| !access::VARS.iter().any(|v| *key == **v))
+        .collect();
+    // A grant is passed on, wherever it came from: without it, the command would have the
+    // user's own access.
+    if let Some(grant) = grant {
+        env.push((access::GRANT_VAR.into(), grant.encode().as_str().into()));
+    }
     for path in env_files {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;
@@ -700,24 +793,35 @@ async fn run_command(
         }
     }
 
-    let mut resolved = HashMap::<String, Zeroizing<String>>::new();
-    for (key, value) in &mut env {
-        let Some(text) = value.to_str().filter(|v| Reference::is_reference(v)) else {
-            continue;
-        };
-        let reference: Reference = text
-            .parse()
-            .with_context(|| format!("in ${}", key.to_string_lossy()))?;
-        if !resolved.contains_key(text) {
-            let result: ValueResult = call_vault(client, reference_request(&reference))
-                .await
-                .with_context(|| format!("resolving ${}", key.to_string_lossy()))?;
-            resolved.insert(text.to_owned(), result.value);
-        }
-        *value = OsString::from(resolved[text].as_str());
-    }
-    drop(resolved);
+    Ok(env)
+}
 
+/// The `nw://` references in `env`: variable, text, parsed.
+fn references(env: &[(OsString, OsString)]) -> Result<Vec<(String, String, Reference)>> {
+    env.iter()
+        .filter_map(|(key, value)| {
+            let text = value.to_str().filter(|v| Reference::is_reference(v))?;
+            let name = key.to_string_lossy().into_owned();
+            Some((name, text))
+        })
+        .map(|(name, text)| {
+            let reference = text.parse().with_context(|| format!("in ${name}"))?;
+            Ok((name, text.to_owned(), reference))
+        })
+        .collect()
+}
+
+/// Replaces each reference in `env` with its value.
+fn fill_in(env: &mut [(OsString, OsString)], resolved: &HashMap<String, Zeroizing<String>>) {
+    for (_, value) in env {
+        if let Some(secret) = value.to_str().and_then(|text| resolved.get(text)) {
+            *value = OsString::from(secret.as_str());
+        }
+    }
+}
+
+/// Replaces this process with `command`.
+fn exec(env: Vec<(OsString, OsString)>, command: &[OsString]) -> Result<()> {
     let (program, args) = command.split_first().context("no command given")?;
     let error = process::exec(
         std::process::Command::new(program)

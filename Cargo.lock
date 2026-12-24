@@ -5340,11 +5340,14 @@ name = "nibwarden-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "bitwarden-ipc",
  "clap",
  "nibwarden-config",
+ "nibwarden-core",
  "nibwarden-ipc",
  "nibwarden-platform",
+ "nibwarden-ssh-agent",
  "serde",
  "serde_json",
  "tokio",
@@ -5411,10 +5414,12 @@ dependencies = [
  "rmpv",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tokio",
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
+ "uuid",
  "zeroize",
 ]
 

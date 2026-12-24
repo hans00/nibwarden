@@ -5,6 +5,7 @@
 
 mod client;
 mod framing;
+mod grant;
 mod paths;
 pub mod prompt;
 mod protocol;
@@ -12,6 +13,7 @@ mod reference;
 
 pub use client::{Client, ClientError};
 pub use framing::{FrameError, MAX_FRAME, read_frame, write_frame};
+pub use grant::{GrantToken, GrantTokenError};
 pub use paths::{default_socket_path, runtime_dir};
 pub use protocol::*;
 pub use reference::{Reference, ReferenceError};

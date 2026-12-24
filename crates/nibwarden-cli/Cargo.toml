@@ -23,12 +23,17 @@ path = "src/bin/browser_host/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
+async-trait = { workspace = true }
 # The browser extension's SDK IPC (Noise sessions, fragments, RPC), in the browser host.
 bitwarden-ipc = { workspace = true }
 clap = { workspace = true }
 nibwarden-config = { workspace = true }
+# Secrets Manager with an access token, which needs no daemon.
+nibwarden-core = { workspace = true }
 nibwarden-ipc = { workspace = true }
 nibwarden-platform = { workspace = true }
+# `ssh serve`.
+nibwarden-ssh-agent = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["io-std", "io-util", "sync", "time"] }

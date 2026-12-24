@@ -9,7 +9,7 @@ use bitwarden_core::{DeviceType, HostPlatformInfo, init_host_platform_info};
 /// which logged nibwarden out. So this follows the pinned sdk-internal commit (October
 /// 2026), the version of Bitwarden's own clients built on that SDK: raise it with the
 /// SDK, not past it, or the server may send formats the SDK cannot read yet.
-const FEATURE_LEVEL: &str = "2026.10.0";
+pub(crate) const FEATURE_LEVEL: &str = "2026.10.0";
 
 /// What the server shows nibwarden as, in its sign-in emails and device list: the desktop
 /// app of the platform. Sent with every request and as the login's `deviceType`.

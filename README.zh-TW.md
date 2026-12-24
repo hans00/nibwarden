@@ -103,6 +103,36 @@ codex plugin add nibwarden@nibwarden
 
 OpenClaw 可以把 `plugins/nibwarden/skills/nibwarden` 複製到它的 skills 目錄，或用 `npx skills add`。
 
+## 沒有桌面的 agent 與服務
+
+執行時沒有人能按確認的程式，可以拿到自己的有限權限，由 harness 設定一個環境變數即可。兩種方式都支援 `nw://` 參照、`nibwarden run`、一次性驗證碼與 SSH 金鑰（`nibwarden ssh serve`）。
+
+| | 授權（grant） | Access token |
+|---|---|---|
+| 能讀 | 密碼庫中指定資料夾的項目 | Bitwarden Secrets Manager machine account 的秘密 |
+| 需要 | 已登入且解鎖的 `nibwardend` | 不需要常駐程式；bitwarden.com、bitwarden.eu 或有 Secrets Manager 的自架伺服器（Vaultwarden 不支援） |
+| 設定 | `NIBWARDEN_GRANT` | `NIBWARDEN_ACCESS_TOKEN` |
+
+```sh
+export NIBWARDEN_GRANT=$(nibwarden grant create deploy-bot --folder Agents --expires-days 90)
+nibwarden list                          # 只看得到「Agents」資料夾
+nibwarden ssh serve --listen ~/.deploy-bot/agent.sock &   # 資料夾中的 SSH 金鑰，簽章不詢問
+nibwarden grant revoke deploy-bot       # 在你自己的終端機執行，立即失效
+```
+
+同一個使用者的多個 agent 可以各用不同資料夾；要用不同帳號則使用 *profile*，每個 profile 有自己的 daemon、登入與設定。授權碼裡帶有 profile 名稱，所以 agent 不需要其他設定：
+
+```sh
+nibwarden --profile work login --email you@work.example    # 啟動 nibwardend@work.service
+nibwarden --profile work grant create ci-bot --folder CI   # nwg.work.…
+```
+
+授權能保護與不能保護的範圍：
+
+- 預設情況下，無法顯示視窗時，以你的身分執行的程式可以讀取秘密，所以 agent 拿掉變數反而能讀*更多*。請在該 profile 的 `config.toml` 的 `[approval]` 設定 `without_window = "deny"`。
+- 以同一個使用者執行的 agent 可以讀到彼此的環境變數，也能以其他方式冒用你的身分。在意這點時，讓 agent 以另一個使用者執行，並用 `--grant-socket` 啟動 daemon：這個 socket 接受任何使用者的程式，但必須持有授權。
+- 重新啟動後需要解鎖密碼庫；`idle_minutes = 0` 可以避免閒置時上鎖。
+
 ## 安全性
 
 - 密碼庫的金鑰只存在 daemon 的記憶體中，並在系統允許的範圍內防止被 core dump 或被其他程式追蹤。
@@ -119,6 +149,7 @@ OpenClaw 可以把 `plugins/nibwarden/skills/nibwarden` 複製到它的 skills �
 cargo xtask check                      # 格式、clippy 與單元測試
 cargo xtask check --target x86_64-pc-windows-gnu   # 另外檢查能否為其他平台編譯
 scripts/e2e.sh                         # 端對端測試，使用 docker 中的 Vaultwarden
+scripts/e2e-headless.sh                # 同上，測試授權、profile 與 access token
 cargo run -p nibwarden-gui --example snapshot -- /tmp/shots   # 把每個視窗畫成 PNG
 ```
 

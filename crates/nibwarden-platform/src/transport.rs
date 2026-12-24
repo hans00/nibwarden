@@ -26,6 +26,16 @@ impl Listener {
         })
     }
 
+    /// Binds `path` for every user of the machine, in a directory that exists already: who
+    /// may reach it is up to that directory's permissions. Callers must authenticate what
+    /// connects.
+    pub async fn bind_shared(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            inner: imp::bind_shared(path).await?,
+            path: path.to_owned(),
+        })
+    }
+
     pub async fn accept(&self) -> io::Result<Stream> {
         Ok(Stream(imp::accept(&self.inner).await?))
     }
@@ -95,6 +105,14 @@ pub(crate) mod imp {
             io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent")
         })?;
         crate::fs::create_private_dir(dir)?;
+        bind_with_mode(path, 0o600).await
+    }
+
+    pub async fn bind_shared(path: &Path) -> io::Result<Listener> {
+        bind_with_mode(path, 0o666).await
+    }
+
+    async fn bind_with_mode(path: &Path, mode: u32) -> io::Result<Listener> {
         if path.exists() {
             if Stream::connect(path).await.is_ok() {
                 return Err(io::Error::new(
@@ -105,7 +123,7 @@ pub(crate) mod imp {
             fs::remove_file(path)?;
         }
         let listener = Listener::bind(path)?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
         Ok(listener)
     }
 
@@ -144,6 +162,10 @@ pub(crate) mod imp {
     pub enum Stream {}
 
     pub async fn bind(_: &Path) -> io::Result<Listener> {
+        Err(unsupported())
+    }
+
+    pub async fn bind_shared(_: &Path) -> io::Result<Listener> {
         Err(unsupported())
     }
 

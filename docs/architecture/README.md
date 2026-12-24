@@ -8,3 +8,5 @@ the decisions of a phase, the reasons for them, and what was tested.
 - [phase2.md](phase2.md): the desktop: the platform layer, the unlock and approval windows,
   quick access, the main window, live sync, the tray icon, packaging, sign-in and
   registration, and the browser extension.
+- [headless.md](headless.md): access for agents and services without a desktop: grants,
+  profiles, and Secrets Manager access tokens.

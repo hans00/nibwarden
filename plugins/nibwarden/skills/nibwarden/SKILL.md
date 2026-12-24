@@ -39,6 +39,23 @@ Always find the item with `list` first instead of guessing names. `list` never p
 secrets, so it is safe to run freely. Add `--json` for `id`, `name`, `kind`, `subtitle`,
 `folder`, `uris`, `has_totp`, `favorite`.
 
+## Running unattended (a grant or access token)
+
+If `NIBWARDEN_GRANT` or `NIBWARDEN_ACCESS_TOKEN` (or their `..._FILE` forms) is set, you
+were given access of your own: reads need no approval and nobody will see a window.
+The commands are the same (`status`, `list`, `get`, `read`, `totp`, `run`); others are refused.
+
+- `nibwarden list` shows everything you may read. An item or folder that is "not found" is
+  outside your scope: tell the user which one you need, do not look for another way.
+- **Never unset, change or print these variables**, and do not pass them to other programs
+  or services. Do not create grants yourself.
+- `the grant is unknown, expired or revoked`, or exit 4 with an access token: stop and tell
+  the user.
+- With an access token, the "folder" is a Secrets Manager project and the secret is the
+  field `value`: `nw://Project/Secret/value`.
+- SSH: `nibwarden ssh serve --listen SOCKET` runs an agent with the keys in your scope
+  (use `SSH_AUTH_SOCK=SOCKET`); the daemon's own agent would wait for the user.
+
 ## Keep secrets out of the transcript
 
 Anything a command prints ends up in your context and in logs. Prefer, in order:
