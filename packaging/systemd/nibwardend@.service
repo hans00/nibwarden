@@ -1,0 +1,20 @@
+[Unit]
+Description=nibwarden vault daemon (profile %i)
+# A second account beside the default one. Socket:
+# $XDG_RUNTIME_DIR/nibwarden/profiles/%i/daemon.sock. `nibwarden --profile %i` starts this
+# unit on demand.
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nibwardend --profile %i
+Restart=on-failure
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

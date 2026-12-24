@@ -30,6 +30,15 @@ starts
 to ask.
 .SH OPTIONS
 .TP
+.BI \-\-profile " name"
+Serve another, separate nibwarden for the same user, with its own account, settings, data
+and sockets, in
+.I profiles/NAME
+below the default directories.
+The unit
+.BI nibwardend@ name .service
+does this.
+.TP
 .BI \-\-data\-dir " path"
 Where the session and the encrypted vault cache live.
 Default:
@@ -49,6 +58,16 @@ next to the control socket.
 .B \-\-no\-ssh\-agent
 Do not serve the SSH agent.
 .TP
+.BI \-\-grant\-socket " path"
+Also listen here for programs of any user that hold a grant (see
+.B grant
+in
+.BR nibwarden (1)),
+and serve nobody else.
+The directory must exist; its permissions decide who can connect.
+For agents that run as a user of their own, who cannot open the control socket.
+Not served by default.
+.TP
 .BI \-\-gui " path"
 The
 .B nibwarden\-gui
@@ -67,7 +86,7 @@ Sync this often while logged in; 0 syncs only on demand and on the server's noti
 Default: 300.
 .SH ENVIRONMENT
 .TP
-.B NIBWARDEN_DATA_DIR\fR, \fBNIBWARDEN_SOCKET\fR, \fBNIBWARDEN_SSH_AGENT_SOCKET\fR, \fBNIBWARDEN_GUI
+.B NIBWARDEN_PROFILE\fR, \fBNIBWARDEN_GRANT_SOCKET\fR, \fBNIBWARDEN_DATA_DIR\fR, \fBNIBWARDEN_SOCKET\fR, \fBNIBWARDEN_SSH_AGENT_SOCKET\fR, \fBNIBWARDEN_GUI
 Same as the options above.
 .TP
 .B RUST_LOG
@@ -86,6 +105,9 @@ and log in again.
 .TP
 .I /usr/lib/systemd/user/nibwardend.service
 The user unit.
+.TP
+.I /usr/lib/systemd/user/nibwardend@.service
+The user unit of a profile.
 .SH EXAMPLES
 Follow the daemon's log:
 .PP

@@ -21,6 +21,7 @@ pub struct ItemSummary {
     /// What the official clients show under the name (username, card brand + last 4, ...).
     pub subtitle: String,
     pub folder: Option<String>,
+    pub folder_id: Option<String>,
     pub uris: Vec<String>,
     pub has_totp: bool,
     pub favorite: bool,
@@ -32,6 +33,9 @@ pub struct ItemSummary {
 pub struct ItemQuery<'a> {
     pub folder: Option<&'a str>,
     pub item: &'a str,
+    /// Only items directly in these folders (ids) exist for this query, e.g. those of a
+    /// grant; `None`: the whole vault.
+    pub within: Option<&'a [String]>,
 }
 
 #[derive(Debug)]
@@ -198,6 +202,7 @@ impl Account {
                     id: c.id.map(|id| id.to_string()).unwrap_or_default(),
                     kind: kind_name(&c.r#type),
                     folder: c.folder_id.and_then(|id| folders.get(&id).cloned()),
+                    folder_id: c.folder_id.map(|id| id.to_string()),
                     name: c.name,
                     subtitle: c.subtitle,
                     uris,
@@ -213,8 +218,17 @@ impl Account {
     /// Resolves a query to exactly one item and decrypts it.
     async fn find_item(&self, query: ItemQuery<'_>) -> Result<CipherView, Error> {
         let mut views = self.list_views(false).await?;
+        let within = |id: &FolderId| {
+            query
+                .within
+                .is_none_or(|allowed| allowed.contains(&id.to_string()))
+        };
+        if query.within.is_some() {
+            views.retain(|c| c.folder_id.as_ref().is_some_and(within));
+        }
         if let Some(folder) = query.folder {
-            let folders = self.folder_names().await?;
+            let mut folders = self.folder_names().await?;
+            folders.retain(|id, _| within(id));
             let wanted: Vec<FolderId> = folders
                 .iter()
                 .filter(|(id, name)| {
@@ -228,38 +242,16 @@ impl Account {
             views.retain(|c| c.folder_id.is_some_and(|id| wanted.contains(&id)));
         }
 
-        let by_id: Vec<&CipherListView> = views
+        let names: Vec<(String, &str)> = views
             .iter()
-            .filter(|c| c.id.is_some_and(|id| id.to_string() == query.item))
+            .map(|c| {
+                let id = c.id.expect("filtered in list_views").to_string();
+                (id, c.name.as_str())
+            })
             .collect();
-        let exact: Vec<&CipherListView> = views.iter().filter(|c| c.name == query.item).collect();
-        let candidates = if !by_id.is_empty() {
-            by_id
-        } else if !exact.is_empty() {
-            exact
-        } else {
-            views
-                .iter()
-                .filter(|c| c.name.to_lowercase() == query.item.to_lowercase())
-                .collect()
-        };
-        let id = match candidates.as_slice() {
-            [] => return Err(Error::NotFound(format!("no item named {:?}", query.item))),
-            [one] => one.id.expect("filtered above"),
-            many => {
-                let listed: Vec<String> = many
-                    .iter()
-                    .take(5)
-                    .map(|c| format!("{} ({})", c.name, c.id.expect("filtered above")))
-                    .collect();
-                return Err(Error::Ambiguous(format!(
-                    "{} items match {:?}: {}; use the id or a folder",
-                    many.len(),
-                    query.item,
-                    listed.join(", ")
-                )));
-            }
-        };
+        let id = views[pick("item", &names, query.item)?]
+            .id
+            .expect("filtered in list_views");
         self.client
             .vault()
             .ciphers()
@@ -406,13 +398,18 @@ impl Account {
 
     /// Stores an SSH private key (OpenSSH or PKCS#8 PEM, unencrypted) as a new SSH key
     /// item; returns its id. (Test-data helper.)
-    pub async fn import_ssh_key(&self, name: &str, pem: &str) -> Result<String, Error> {
+    pub async fn import_ssh_key(
+        &self,
+        name: &str,
+        pem: &str,
+        folder: Option<&str>,
+    ) -> Result<String, Error> {
         let key = bitwarden_ssh::import::import_key(pem.to_owned(), None)
             .map_err(|e| Error::Invalid(format!("cannot import SSH key: {e}")))?;
         self.create_item(
             name,
             None,
-            None,
+            folder,
             CipherViewType::SshKey(SshKeyView {
                 private_key: key.private_key,
                 public_key: key.public_key,
@@ -519,6 +516,38 @@ fn require_view_password(view: &CipherView) -> Result<(), Error> {
             "the organisation does not allow viewing secrets of {:?}",
             view.name
         )))
+    }
+}
+
+/// The one of `items` (id, name) that `wanted` means: by id, exact name, then
+/// case-insensitive name. `what` names them in errors.
+pub(crate) fn pick(what: &str, items: &[(String, &str)], wanted: &str) -> Result<usize, Error> {
+    let matching = |matches: &dyn Fn(&(String, &str)) -> bool| -> Vec<usize> {
+        (0..items.len()).filter(|&i| matches(&items[i])).collect()
+    };
+    let lower = wanted.to_lowercase();
+    let mut found = matching(&|(id, _)| id == wanted);
+    if found.is_empty() {
+        found = matching(&|(_, name)| *name == wanted);
+    }
+    if found.is_empty() {
+        found = matching(&|(_, name)| name.to_lowercase() == lower);
+    }
+    match found.as_slice() {
+        [] => Err(Error::NotFound(format!("no {what} named {wanted:?}"))),
+        [one] => Ok(*one),
+        many => {
+            let listed: Vec<String> = many
+                .iter()
+                .take(5)
+                .map(|&i| format!("{} ({})", items[i].1, items[i].0))
+                .collect();
+            Err(Error::Ambiguous(format!(
+                "{} {what}s match {wanted:?}: {}; use the id or a folder",
+                many.len(),
+                listed.join(", ")
+            )))
+        }
     }
 }
 

@@ -384,7 +384,12 @@ struct Window {
 
 impl Window {
     async fn open(gui: &Path, first: &Prompt) -> Result<Self, ErrorBody> {
-        let mut child = Command::new(gui)
+        let mut command = Command::new(gui);
+        // The settings (theme, language) of the same profile.
+        if let Ok(Some(profile)) = nibwarden_platform::paths::profile() {
+            command.env(nibwarden_platform::paths::PROFILE_VAR, profile);
+        }
+        let mut child = command
             .arg("prompt")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

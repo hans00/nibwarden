@@ -16,7 +16,9 @@ homepage = "https://github.com/hans00/nibwarden"
 # versions would yield duplicate, incompatible types. Bump `rev` in one place only.
 [workspace.dependencies]
 bitwarden-api-api = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
-bitwarden-core = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef", features = ["internal"] }
+# `secrets` adds the login with a Secrets Manager access token (machine.rs). It is part of
+# the GPL crates; bitwarden-sm, the client on top of it, is not and must not be used here.
+bitwarden-core = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef", features = ["internal", "secrets"] }
 bitwarden-crypto = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
 bitwarden-encoding = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
 # `test-support` only makes public the transport and Noise types a native host needs to
@@ -29,7 +31,7 @@ bitwarden-send = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d9
 bitwarden-pm = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef", features = ["cli"] }
 bitwarden-ssh = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
 bitwarden-state = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
-bitwarden-auth = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
+bitwarden-auth = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef", features = ["secrets"] }
 bitwarden-sync = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
 bitwarden-vault = { git = "https://github.com/bitwarden/sdk-internal", rev = "4d983d78ecc4e87ffb2a86c5c2b114b94836eaef" }
 
@@ -50,6 +52,7 @@ rmpv = "1.3"
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 signature = "3.0.0"
 slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "renderer-software", "accessibility"] }
 slint-build = "1.18"
@@ -67,6 +70,15 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 zeroize = { version = "1.8", features = ["serde"] }
 
 # Packages ship stripped binaries; a panic message still names its source location.
+# Unoptimised, deriving the master key takes seconds, and the end-to-end tests do it dozens
+# of times.
+[profile.dev.package.bitwarden-crypto]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 strip = "symbols"
 

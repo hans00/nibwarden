@@ -146,6 +146,45 @@ codex plugin add nibwarden@nibwarden
 For OpenClaw, copy `plugins/nibwarden/skills/nibwarden` into its skills directory, or use
 `npx skills add`.
 
+## Agents and services without a desktop
+
+A program that runs with nobody there to approve gets its own limited access, in an
+environment variable its harness sets. Both work with `nw://` references, `nibwarden run`,
+one-time codes and SSH keys (`nibwarden ssh serve`).
+
+| | Grant | Access token |
+|---|---|---|
+| Reads | the items in some folders of your vault | the secrets of a Bitwarden Secrets Manager machine account |
+| Needs | `nibwardend`, logged in and unlocked | nothing running; bitwarden.com, bitwarden.eu or a self-hosted server with Secrets Manager (not Vaultwarden) |
+| Set | `NIBWARDEN_GRANT` | `NIBWARDEN_ACCESS_TOKEN` |
+
+```sh
+export NIBWARDEN_GRANT=$(nibwarden grant create deploy-bot --folder Agents --expires-days 90)
+nibwarden list                          # only what is in the folder "Agents"
+nibwarden ssh serve --listen ~/.deploy-bot/agent.sock &   # its SSH keys, signing unasked
+nibwarden grant revoke deploy-bot       # from your own terminal; ends it at once
+```
+
+Several agents of one user can use different folders, and different accounts through
+*profiles*, each with a daemon, login and settings of its own. The grant names its
+profile, so the agent needs no other setting:
+
+```sh
+nibwarden --profile work login --email you@work.example    # starts nibwardend@work.service
+nibwarden --profile work grant create ci-bot --folder CI   # nwg.work.…
+```
+
+What a grant does and does not protect:
+
+- By default, programs running as you may read secrets when no window can be shown, so an
+  agent that drops the variable gets *more*. Set `without_window = "deny"` under
+  `[approval]` in that profile's `config.toml`.
+- Agents running as the same user can read each other's environment, and could act as
+  you in other ways. Where that matters, run the agent as another user and start the daemon
+  with `--grant-socket`, which serves programs of any user but only with a grant.
+- The vault has to be unlocked after a restart, and `idle_minutes = 0` keeps it from
+  locking when idle.
+
 ## Security
 
 - The vault's keys exist only in the daemon's memory, which is protected from core dumps
@@ -170,6 +209,7 @@ Bitwarden SDK and is the only crate that uses it; `nibwarden-daemon`, `nibwarden
 cargo xtask check                      # formatting, clippy and unit tests
 cargo xtask check --target x86_64-pc-windows-gnu   # also compile for another platform
 scripts/e2e.sh                         # end to end, against Vaultwarden in docker
+scripts/e2e-headless.sh                # the same for grants, profiles and access tokens
 cargo run -p nibwarden-gui --example snapshot -- /tmp/shots   # render every window to PNG
 ```
 

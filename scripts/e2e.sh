@@ -569,7 +569,8 @@ expect_eq "agent-setup --remove restores the file" "$(cat "$SC")" \
     "$(printf 'IdentityAgent /tmp/later.sock\n%s' "$ORIGINAL")"
 nw ssh git-setup --global --key 'ssh ed25519' 2>/dev/null || fail "git-setup --global"
 expect_eq "git-setup --global" "$(git config --global gpg.format) $(git config --global commit.gpgsign)" "ssh true"
-GIT_CONFIG_GLOBAL=$TMP/gitconfig-noemail nw ssh git-setup --global --key 'ssh ed25519' 2>/dev/null \
+# Outside this checkout, whose own git config may name an author.
+GIT_CONFIG_GLOBAL=$TMP/gitconfig-noemail in_repo "$TMP" nw ssh git-setup --global --key 'ssh ed25519' 2>/dev/null \
     || fail "git-setup without user.email"
 expect_eq "git-setup needs no user.email" \
     "$(GIT_CONFIG_GLOBAL=$TMP/gitconfig-noemail git config --global --get-regexp '^(gpg|commit)\.' | cut -d' ' -f1 | sort | paste -sd ' ')" \

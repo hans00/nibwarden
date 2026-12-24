@@ -33,7 +33,33 @@ pub enum UnlockWith {
 pub enum Request {
     /// Must be the first request on a connection. Result: [`HelloResult`].
     #[serde(rename = "hello")]
-    Hello { client: String, version: String },
+    Hello {
+        client: String,
+        version: String,
+        /// A grant token ([`crate::GrantToken`]): the connection then only reads the items
+        /// the grant covers. The result says so in [`HelloResult::grant`]; a daemon too old
+        /// to know grants does not, and must not be used with one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grant: Option<Zeroizing<String>>,
+    },
+    /// Lets whoever holds the resulting token read the items in `folders` (names or ids)
+    /// without asking, for programs that run unattended. Takes the master password, so
+    /// that a program cannot give itself one. Result: [`GrantCreated`].
+    #[serde(rename = "grant.create")]
+    GrantCreate {
+        name: String,
+        folders: Vec<String>,
+        /// Seconds from now; never if absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_in: Option<u64>,
+        master_password: Zeroizing<String>,
+    },
+    /// Result: [`GrantListResult`].
+    #[serde(rename = "grant.list")]
+    GrantList,
+    /// By name or id. Result: null.
+    #[serde(rename = "grant.revoke")]
+    GrantRevoke { grant: String },
     /// Result: [`StatusResult`].
     #[serde(rename = "status")]
     Status,
@@ -233,6 +259,9 @@ impl Request {
     pub fn method(&self) -> &'static str {
         match self {
             Self::Hello { .. } => "hello",
+            Self::GrantCreate { .. } => "grant.create",
+            Self::GrantList => "grant.list",
+            Self::GrantRevoke { .. } => "grant.revoke",
             Self::Status => "status",
             Self::Login { .. } => "auth.login",
             Self::SendEmailCode => "auth.send_email_code",
@@ -366,6 +395,36 @@ pub struct RegisterStartResult {
 pub struct HelloResult {
     pub protocol: u32,
     pub daemon_version: String,
+    /// The grant this connection is limited to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<GrantInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrantInfo {
+    pub id: String,
+    pub name: String,
+    /// The folders' names when the grant was made.
+    pub folders: Vec<String>,
+    /// Seconds since the Unix epoch.
+    pub created: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<u64>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GrantCreated {
+    pub grant: GrantInfo,
+    /// Shown this once; the daemon keeps only a hash.
+    pub token: Zeroizing<String>,
+    /// The settings let programs of this user read secrets with no grant and no window,
+    /// so the grant narrows nothing for a program that leaves it out.
+    pub bypassable: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrantListResult {
+    pub grants: Vec<GrantInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -45,6 +45,25 @@ the ones that touch the vault; `status`, `generate`, `lock`, `logout`, `browser`
 Signatures through the agent (`ssh host`, `git commit -S`) are **[A]** every time the
 approval is not remembered.
 
+## Unattended access
+
+| Command | Notes |
+|---|---|
+| `grant create NAME --folder FOLDER... [--expires-days N] [--password-stdin]` | **User only** (master password). Prints a token for `NIBWARDEN_GRANT`: reads of those folders' items (not nested folders) without approval. |
+| `grant list [--json]` | Name, folders, expiry, id. |
+| `grant revoke GRANT` | **User only.** By name or id; at once. |
+| `ssh serve --listen SOCKET` | SSH agent in the foreground with the keys of the grant or access token in the environment; signs without asking. |
+
+Global options: `--profile NAME` (`NIBWARDEN_PROFILE`): a separate account with its own
+daemon, `nibwardend@NAME.service`. `--grant-file FILE` (`NIBWARDEN_GRANT_FILE`),
+`--access-token-file FILE` (`NIBWARDEN_ACCESS_TOKEN_FILE`), `--access-token-server SERVER`
+(`NIBWARDEN_ACCESS_TOKEN_SERVER`, default `bitwarden.com`).
+
+With a grant: `status`, `list`, `get`, `read`, `totp`, `run`, `generate`, `ssh list`, `ssh serve`.
+With an access token: `status`, `list`, `get`, `read`, `totp`, `run`, `ssh serve`; fields are
+`value` (= `password`), `note`, `name`, and `totp` / `private_key`, `public_key`,
+`fingerprint` when the value is a one-time code secret / an SSH key. Exit 4: token refused.
+
 ## Browser extension
 
 | Command | Notes |

@@ -4,8 +4,8 @@ use nibwarden_platform::transport::Stream;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    ErrorBody, FrameError, HelloResult, PROTOCOL_VERSION, Request, RequestFrame, ResponseBody,
-    ResponseFrame, UnlockWith, read_frame, write_frame,
+    ErrorBody, FrameError, GrantInfo, GrantToken, HelloResult, PROTOCOL_VERSION, Request,
+    RequestFrame, ResponseBody, ResponseFrame, UnlockWith, read_frame, write_frame,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -29,11 +29,22 @@ pub struct Client {
     stream: Stream,
     next_id: u64,
     pub daemon_version: String,
+    /// The grant the connection is limited to.
+    pub grant: Option<GrantInfo>,
 }
 
 impl Client {
     /// Connects and performs the `hello` handshake.
     pub async fn connect(path: &Path, client_name: &str) -> Result<Self, ClientError> {
+        Self::connect_with(path, client_name, None).await
+    }
+
+    /// Like [`connect`](Self::connect), limited to what a grant covers if one is given.
+    pub async fn connect_with(
+        path: &Path,
+        client_name: &str,
+        grant: Option<&GrantToken>,
+    ) -> Result<Self, ClientError> {
         let stream = Stream::connect(path)
             .await
             .map_err(|source| ClientError::Connect {
@@ -44,11 +55,13 @@ impl Client {
             stream,
             next_id: 1,
             daemon_version: String::new(),
+            grant: None,
         };
         let hello: HelloResult = client
             .call(Request::Hello {
                 client: client_name.to_owned(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
+                grant: grant.map(GrantToken::encode),
             })
             .await?;
         if hello.protocol != PROTOCOL_VERSION {
@@ -58,7 +71,13 @@ impl Client {
                 hello.protocol
             )));
         }
+        if grant.is_some() && hello.grant.is_none() {
+            return Err(ClientError::Protocol(
+                "this nibwardend does not know grants; restart it after upgrading".to_owned(),
+            ));
+        }
         client.daemon_version = hello.daemon_version;
+        client.grant = hello.grant;
         Ok(client)
     }
 

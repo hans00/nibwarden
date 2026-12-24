@@ -267,13 +267,14 @@ fn layout(prefix: &Path) -> Result<Vec<Entry>> {
         mode: 0o755,
     });
 
-    let unit = String::from_utf8(read("packaging/systemd/nibwardend.service")?)?.replace(
-        "/usr/bin/",
-        &format!(
+    let unit = |name: &str| -> Result<Vec<u8>> {
+        let bin = format!(
             "{}/bin/",
             prefix.display().to_string().trim_end_matches('/')
-        ),
-    );
+        );
+        let text = String::from_utf8(read(&format!("packaging/systemd/{name}"))?)?;
+        Ok(text.replace("/usr/bin/", &bin).into_bytes())
+    };
     let mut add = |path: &str, content: Vec<u8>| {
         files.push(Entry {
             path: path.to_owned(),
@@ -281,7 +282,9 @@ fn layout(prefix: &Path) -> Result<Vec<Entry>> {
             mode: 0o644,
         })
     };
-    add("lib/systemd/user/nibwardend.service", unit.into_bytes());
+    for name in ["nibwardend.service", "nibwardend@.service"] {
+        add(&format!("lib/systemd/user/{name}"), unit(name)?);
+    }
     add(
         "share/applications/nibwarden.desktop",
         read("packaging/desktop/nibwarden.desktop")?,

@@ -3,15 +3,15 @@
 use std::sync::Arc;
 
 use nibwarden_core::{
-    ExportFormat, ItemQuery, ItemRef, PassphraseOptions, PasswordOptions, Server, TwoFactor,
-    TwoFactorProvider,
+    ExportFormat, ItemQuery, ItemRef, ItemSummary, PassphraseOptions, PasswordOptions, Server,
+    SshKeyInfo, Totp, TwoFactor, TwoFactorProvider,
 };
 use nibwarden_ipc::{
     CanPromptResult, ErrorBody, ErrorCode, ExportFormatData, ExportResult, FieldView, FolderEntry,
-    FolderListResult, FrameError, HelloResult, ImportResult, ItemInfo, ItemListResult, ItemView,
-    LockState, PROTOCOL_VERSION, RegisterStartResult, Request, RequestFrame, ResponseBody,
-    ResponseFrame, SavedResult, SendListResult, SshKeyEntry, SshListResult, SyncResult, TotpResult,
-    UnlockWith, ValueResult,
+    FolderListResult, FrameError, GrantCreated, GrantListResult, HelloResult, ImportResult,
+    ItemInfo, ItemListResult, ItemView, LockState, PROTOCOL_VERSION, RegisterStartResult, Request,
+    RequestFrame, ResponseBody, ResponseFrame, SavedResult, SendListResult, SshKeyEntry,
+    SshListResult, SyncResult, TotpResult, UnlockWith, ValueResult,
     prompt::{Access, Action, Change, Scope, SendUse},
     read_frame, write_frame,
 };
@@ -26,15 +26,25 @@ use crate::{
     approvals::{Approvals, Target, requester},
     daemon::Daemon,
     error::to_ipc,
+    grants::Grant,
     prompt_broker::Unlocked,
     send_data,
 };
 
-pub async fn serve(daemon: Arc<Daemon>, listener: Listener) {
+/// Whom a socket serves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Clients {
+    /// The user's own programs.
+    Owner,
+    /// Programs of any user, with a grant only.
+    Granted,
+}
+
+pub async fn serve(daemon: Arc<Daemon>, listener: Listener, clients: Clients) {
     loop {
         match listener.accept().await {
             Ok(stream) => {
-                tokio::spawn(handle_connection(daemon.clone(), stream));
+                tokio::spawn(handle_connection(daemon.clone(), stream, clients));
             }
             Err(e) => {
                 tracing::warn!(error = %e, "accept failed");
@@ -57,11 +67,18 @@ struct Connection {
     daemon: Arc<Daemon>,
     peer: Peer,
     greeted: bool,
+    clients: Clients,
+    /// The grant (id) this connection is limited to.
+    grant: Option<String>,
     pending_login: Option<PendingLogin>,
 }
 
-async fn handle_connection(daemon: Arc<Daemon>, mut stream: Stream) {
-    let Some(peer) = Peer::identify_owner(&stream) else {
+async fn handle_connection(daemon: Arc<Daemon>, mut stream: Stream, clients: Clients) {
+    let peer = match clients {
+        Clients::Owner => Peer::identify_owner(&stream),
+        Clients::Granted => Peer::identify_any(&stream),
+    };
+    let Some(peer) = peer else {
         return;
     };
     tracing::debug!(peer = peer.describe(), remote = ?peer.ssh_connection, "connected");
@@ -70,6 +87,8 @@ async fn handle_connection(daemon: Arc<Daemon>, mut stream: Stream) {
         daemon,
         peer,
         greeted: false,
+        clients,
+        grant: None,
         pending_login: None,
     };
     loop {
@@ -137,13 +156,43 @@ impl Connection {
         request: Request,
         unlock: Option<UnlockWith>,
     ) -> Result<Value, ErrorBody> {
-        if let Request::Hello { client, version } = &request {
+        if let Request::Hello {
+            client,
+            version,
+            grant,
+        } = &request
+        {
             tracing::debug!(client, version, "hello");
+            let grant = match grant {
+                Some(token) => {
+                    let Some(grant) = self.daemon.grants.verify(token) else {
+                        tracing::info!(peer = self.peer.describe(), "refused an unknown grant");
+                        return Err(grant_ended());
+                    };
+                    Some(grant)
+                }
+                None if self.clients == Clients::Granted => {
+                    return Err(ErrorBody::new(
+                        ErrorCode::Denied,
+                        "this socket is only for programs with a grant",
+                    ));
+                }
+                None => None,
+            };
+            // Never widened again on this connection.
+            if let Some(grant) = &grant {
+                self.grant = Some(grant.id.clone());
+            }
             self.greeted = true;
             return to_value(HelloResult {
                 protocol: PROTOCOL_VERSION,
                 daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
+                grant: grant.map(|g| g.info()),
             });
+        }
+        if let Some(id) = &self.grant {
+            let grant = self.daemon.grants.get(id).ok_or_else(grant_ended)?;
+            return self.dispatch_granted(&grant, request, unlock).await;
         }
         // Everything is open to the owning user (checked at connect); reading a secret
         // additionally needs the user's confirmation (phase2.md §4.2), handled below.
@@ -156,6 +205,32 @@ impl Connection {
         match request {
             Request::Hello { .. } => unreachable!("handled above"),
             Request::Status => to_value(daemon.status().await),
+            Request::GrantCreate {
+                name,
+                folders,
+                expires_in,
+                master_password,
+            } => {
+                let correct = if daemon.lock_state().await == LockState::Locked {
+                    daemon.unlock(&master_password).await.map(|()| true)?
+                } else {
+                    daemon.verify_password(&master_password).await?
+                };
+                if !correct {
+                    return Err(ErrorBody::new(ErrorCode::Denied, "wrong master password"));
+                }
+                let known = daemon.in_use().await?.folders().await.map_err(to_ipc)?;
+                let (grant, token) = daemon.grants.create(&name, &folders, &known, expires_in)?;
+                to_value(GrantCreated {
+                    grant,
+                    token,
+                    bypassable: daemon.approvals.reads_unasked(),
+                })
+            }
+            Request::GrantList => to_value(GrantListResult {
+                grants: daemon.grants.list(),
+            }),
+            Request::GrantRevoke { grant } => daemon.grants.revoke(&grant).map(|()| Value::Null),
             Request::Login {
                 server,
                 email,
@@ -288,6 +363,7 @@ impl Connection {
                 let query = ItemQuery {
                     folder: folder.as_deref(),
                     item: &item,
+                    within: None,
                 };
                 let d = daemon.item_details(query).await?;
                 to_value(ItemView {
@@ -348,38 +424,8 @@ impl Connection {
                 folder,
                 trash,
             } => {
-                let search = search.map(|s| s.to_lowercase());
-                let items = daemon
-                    .list_items(trash)
-                    .await?
-                    .into_iter()
-                    .filter(|i| {
-                        folder.as_ref().is_none_or(|f| {
-                            i.folder
-                                .as_ref()
-                                .is_some_and(|name| name.eq_ignore_ascii_case(f))
-                        })
-                    })
-                    .filter(|i| {
-                        search.as_ref().is_none_or(|q| {
-                            i.name.to_lowercase().contains(q)
-                                || i.subtitle.to_lowercase().contains(q)
-                                || i.uris.iter().any(|u| u.to_lowercase().contains(q))
-                        })
-                    })
-                    .map(|i| ItemInfo {
-                        id: i.id,
-                        name: i.name,
-                        kind: i.kind.to_owned(),
-                        subtitle: i.subtitle,
-                        folder: i.folder,
-                        uris: i.uris,
-                        has_totp: i.has_totp,
-                        favorite: i.favorite,
-                        trashed: trash,
-                    })
-                    .collect();
-                to_value(ItemListResult { items })
+                let items = daemon.list_items(trash).await?;
+                to_value(item_list(items, search, folder, trash))
             }
             Request::ItemGet {
                 folder,
@@ -389,6 +435,7 @@ impl Connection {
                 let query = ItemQuery {
                     folder: folder.as_deref(),
                     item: &item,
+                    within: None,
                 };
                 let secret = daemon.read_field(query, &field).await?;
                 self.allow_secret(allowed_by_unlock, &secret.item, &field)
@@ -401,18 +448,11 @@ impl Connection {
                 let query = ItemQuery {
                     folder: folder.as_deref(),
                     item: &item,
+                    within: None,
                 };
                 let (totp, from) = daemon.totp(query).await?;
                 self.allow_secret(allowed_by_unlock, &from, "totp").await?;
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                let period = totp.period.max(1);
-                to_value(TotpResult {
-                    code: totp.code,
-                    remaining: period - (now % u64::from(period)) as u32,
-                    period,
-                })
+                to_value(totp_result(totp))
             }
             Request::GeneratePassword(p) => {
                 let value = nibwarden_core::generate_password(&PasswordOptions {
@@ -436,20 +476,7 @@ impl Connection {
                 .map_err(to_ipc)?;
                 to_value(ValueResult { value })
             }
-            Request::SshList => {
-                let keys = daemon
-                    .ssh_keys()
-                    .await?
-                    .into_iter()
-                    .map(|k| SshKeyEntry {
-                        id: k.id,
-                        name: k.name,
-                        public_key: k.public_key,
-                        fingerprint: k.fingerprint,
-                    })
-                    .collect();
-                to_value(SshListResult { keys })
-            }
+            Request::SshList => to_value(ssh_list(daemon.ssh_keys().await?)),
             Request::ItemContent { id } => {
                 let account = daemon.in_use().await?;
                 let (content, item) = account.item_content(&id).await.map_err(to_ipc)?;
@@ -621,6 +648,120 @@ impl Connection {
         }
     }
 
+    /// Answers on a connection limited to a grant: only what is listed here, only for the
+    /// items it covers, and without asking anyone. Items outside it do not exist.
+    async fn dispatch_granted(
+        &self,
+        grant: &Grant,
+        request: Request,
+        unlock: Option<UnlockWith>,
+    ) -> Result<Value, ErrorBody> {
+        let daemon = &self.daemon;
+        let folders = grant.folder_ids();
+        // The user may be there to unlock, but whoever holds a grant has no business with
+        // the master password.
+        let covered = matches!(
+            request,
+            Request::ItemList { trash: false, .. }
+                | Request::ItemGet { .. }
+                | Request::ItemTotp { .. }
+                | Request::SshList
+        );
+        if covered {
+            match unlock {
+                Some(how @ UnlockWith::Window) => drop(self.unlock_first(how, &request).await?),
+                Some(UnlockWith::Password { .. }) => {
+                    return Err(ErrorBody::new(ErrorCode::Denied, "a grant cannot unlock"));
+                }
+                None => {}
+            }
+        }
+        let in_scope = |i: &ItemSummary| i.folder_id.as_ref().is_some_and(|f| folders.contains(f));
+        match request {
+            // Not whose account it is.
+            Request::Status => {
+                let mut status = daemon.status().await;
+                status.email = None;
+                status.server = None;
+                status.ssh_agent_socket = None;
+                to_value(status)
+            }
+            Request::CanPrompt => to_value(CanPromptResult {
+                available: daemon.prompts.can_prompt(&self.peer),
+                ssh_authorized: false,
+            }),
+            Request::ItemList {
+                search,
+                folder,
+                trash: false,
+            } => {
+                let mut items = daemon.list_items(false).await?;
+                items.retain(in_scope);
+                to_value(item_list(items, search, folder, false))
+            }
+            Request::ItemGet {
+                folder,
+                item,
+                field,
+            } => {
+                let query = ItemQuery {
+                    folder: folder.as_deref(),
+                    item: &item,
+                    within: Some(&folders),
+                };
+                let secret = daemon.read_field(query, &field).await?;
+                self.granted(grant, &secret.item, &field)?;
+                to_value(ValueResult {
+                    value: secret.value,
+                })
+            }
+            Request::ItemTotp { folder, item } => {
+                let query = ItemQuery {
+                    folder: folder.as_deref(),
+                    item: &item,
+                    within: Some(&folders),
+                };
+                let (totp, from) = daemon.totp(query).await?;
+                self.granted(grant, &from, "totp")?;
+                to_value(totp_result(totp))
+            }
+            Request::SshList => {
+                let mut items = daemon.list_items(false).await?;
+                items.retain(in_scope);
+                let mut keys = daemon.ssh_keys().await?;
+                // Keys it could not use anyway are left out.
+                keys.retain(|k| !k.reprompt && items.iter().any(|i| i.id == k.id));
+                to_value(ssh_list(keys))
+            }
+            other => Err(ErrorBody::new(
+                ErrorCode::Denied,
+                format!(
+                    "the grant {:?} only reads items; {} is not covered",
+                    grant.name,
+                    other.method()
+                ),
+            )),
+        }
+    }
+
+    /// Records a read under a grant, which nobody was asked about.
+    fn granted(&self, grant: &Grant, item: &ItemRef, field: &str) -> Result<(), ErrorBody> {
+        if item.reprompt {
+            return Err(ErrorBody::new(
+                ErrorCode::Denied,
+                "this item asks for the master password again, which a grant cannot answer",
+            ));
+        }
+        tracing::info!(
+            grant = grant.name,
+            item = item.id,
+            field,
+            peer = self.peer.describe(),
+            "read with a grant"
+        );
+        Ok(())
+    }
+
     /// Lets one change to the vault through. Our own window acts for the user; any other
     /// program is asked about every time, never remembered (phase2.md §12.10).
     async fn allow_change(&self, item: &str, change: Change) -> Result<(), ErrorBody> {
@@ -765,7 +906,77 @@ impl Connection {
     }
 }
 
-/// Requests that read the decrypted vault, so a locked vault must be unlocked first.
+fn grant_ended() -> ErrorBody {
+    ErrorBody::new(
+        ErrorCode::Denied,
+        "the grant is unknown, expired or revoked",
+    )
+}
+
+/// The items matching a list request.
+fn item_list(
+    items: Vec<ItemSummary>,
+    search: Option<String>,
+    folder: Option<String>,
+    trash: bool,
+) -> ItemListResult {
+    let search = search.map(|s| s.to_lowercase());
+    let items = items
+        .into_iter()
+        .filter(|i| {
+            folder.as_ref().is_none_or(|f| {
+                i.folder
+                    .as_ref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(f))
+            })
+        })
+        .filter(|i| {
+            search.as_ref().is_none_or(|q| {
+                i.name.to_lowercase().contains(q)
+                    || i.subtitle.to_lowercase().contains(q)
+                    || i.uris.iter().any(|u| u.to_lowercase().contains(q))
+            })
+        })
+        .map(|i| ItemInfo {
+            id: i.id,
+            name: i.name,
+            kind: i.kind.to_owned(),
+            subtitle: i.subtitle,
+            folder: i.folder,
+            uris: i.uris,
+            has_totp: i.has_totp,
+            favorite: i.favorite,
+            trashed: trash,
+        })
+        .collect();
+    ItemListResult { items }
+}
+
+fn totp_result(totp: Totp) -> TotpResult {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let period = totp.period.max(1);
+    TotpResult {
+        code: totp.code,
+        remaining: period - (now % u64::from(period)) as u32,
+        period,
+    }
+}
+
+fn ssh_list(keys: Vec<SshKeyInfo>) -> SshListResult {
+    let keys = keys
+        .into_iter()
+        .map(|k| SshKeyEntry {
+            id: k.id,
+            name: k.name,
+            public_key: k.public_key,
+            fingerprint: k.fingerprint,
+        })
+        .collect();
+    SshListResult { keys }
+}
+
 /// The SDK's HTTP client is HTTPS-only in release builds; say so up front instead of
 /// failing with an opaque request-builder error.
 fn parse_server(input: &str) -> Result<Server, ErrorBody> {
@@ -779,6 +990,7 @@ fn parse_server(input: &str) -> Result<Server, ErrorBody> {
     Ok(server)
 }
 
+/// Requests that read the decrypted vault, so a locked vault must be unlocked first.
 fn needs_vault(request: &Request) -> bool {
     matches!(
         request,

@@ -49,6 +49,7 @@ pub struct Daemon {
     lock_settings: Mutex<nibwarden_config::Lock>,
     pub approvals: Approvals,
     pub prompts: PromptBroker,
+    pub grants: crate::grants::Grants,
     pub browser: crate::browser::BrowserChannels,
     /// Website icons fetched so far, by domain (`None`: the service has none); kept until
     /// the daemon ends.
@@ -70,7 +71,6 @@ impl Daemon {
             tracing::info!(email = account.email(), "restored session (locked)");
         }
         Ok(Arc::new(Self {
-            store,
             account: RwLock::new(account),
             auth: AsyncMutex::new(()),
             logged_in: tokio::sync::Notify::new(),
@@ -79,12 +79,14 @@ impl Daemon {
             ended: Mutex::new(None),
             ssh_keys_seen: Mutex::new(None),
             prompts: PromptBroker::new(config.gui.clone()),
+            grants: crate::grants::Grants::load(store.dir()),
             config,
             lock_settings: Mutex::new(settings.lock),
             approvals: Approvals::new(settings.approval),
             browser: Default::default(),
             icons: Default::default(),
             pin_failures: Mutex::new(0),
+            store,
         }))
     }
 

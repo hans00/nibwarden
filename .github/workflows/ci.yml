@@ -56,3 +56,4 @@ jobs:
           sudo apt-get install -y pkg-config libfontconfig-dev libfreetype-dev jq openssh-client openssh-server
       - uses: Swatinem/rust-cache@v2
       - run: scripts/e2e.sh
+      - run: scripts/e2e-headless.sh

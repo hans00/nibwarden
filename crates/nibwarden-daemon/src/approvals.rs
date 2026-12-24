@@ -92,6 +92,13 @@ impl Approvals {
             });
     }
 
+    /// Whether the settings let some program read secrets without anyone confirming it.
+    pub fn reads_unasked(&self) -> bool {
+        let config = self.config();
+        config.read_secret == Ask::Allow
+            || (config.read_secret == Ask::Ask && config.without_window == Ask::Allow)
+    }
+
     /// How far an approval given now reaches, to tell the user in the window.
     pub fn scope(&self) -> Scope {
         match self.config().remember {

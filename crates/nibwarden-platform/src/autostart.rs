@@ -19,10 +19,7 @@ mod imp {
 
     /// `$XDG_CONFIG_HOME/autostart/<name>.desktop` (XDG Autostart).
     fn entry(name: &str) -> io::Result<PathBuf> {
-        let config = crate::paths::config_dir()?;
-        let home = config
-            .parent()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no config directory"))?;
+        let home = crate::paths::config_home()?;
         Ok(home.join("autostart").join(format!("{name}.desktop")))
     }
 
