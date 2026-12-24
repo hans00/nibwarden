@@ -10,16 +10,17 @@ use nibwarden_core::Server;
 use nibwarden_ipc::GrantToken;
 use zeroize::Zeroizing;
 
-const GRANT_VAR: &str = "NIBWARDEN_GRANT";
+pub const GRANT_VAR: &str = "NIBWARDEN_GRANT";
+const GRANT_FILE_VAR: &str = "NIBWARDEN_GRANT_FILE";
 const TOKEN_VAR: &str = "NIBWARDEN_ACCESS_TOKEN";
 const TOKEN_FILE_VAR: &str = "NIBWARDEN_ACCESS_TOKEN_FILE";
-/// Variables `nibwarden run` keeps from the command it starts.
-pub const TOKEN_VARS: [&str; 2] = [TOKEN_VAR, TOKEN_FILE_VAR];
+/// Variables `nibwarden run` does not pass on as they are.
+pub const VARS: [&str; 4] = [GRANT_VAR, GRANT_FILE_VAR, TOKEN_VAR, TOKEN_FILE_VAR];
 
 #[derive(Args)]
 pub struct AccessArgs {
     /// Read the grant from this file instead of $NIBWARDEN_GRANT.
-    #[arg(long, global = true, env = "NIBWARDEN_GRANT_FILE", value_name = "FILE")]
+    #[arg(long, global = true, env = GRANT_FILE_VAR, value_name = "FILE")]
     grant_file: Option<PathBuf>,
     /// Read a Secrets Manager access token from this file instead of
     /// $NIBWARDEN_ACCESS_TOKEN.

@@ -159,7 +159,7 @@ async fn run_command(
     env_files: &[PathBuf],
     command: &[OsString],
 ) -> Result<()> {
-    let mut env = child_env(env_files)?;
+    let mut env = child_env(None, env_files)?;
     let found = references(&env)?;
     if !found.is_empty() {
         let wanted = found.iter().map(|(_, text, r)| (text.clone(), r));

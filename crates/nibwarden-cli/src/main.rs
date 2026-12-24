@@ -15,9 +15,9 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use nibwarden_cli::{call_vault, connect_with};
 use nibwarden_ipc::{
-    Client, ClientError, ErrorCode, ItemInfo, ItemListResult, LockState, PassphraseParams,
-    PasswordParams, Reference, Request, SshKeyEntry, SshListResult, StatusResult, SyncResult,
-    TotpResult, TwoFactorProvider, ValueResult,
+    Client, ClientError, ErrorCode, GrantToken, ItemInfo, ItemListResult, LockState,
+    PassphraseParams, PasswordParams, Reference, Request, SshKeyEntry, SshListResult, StatusResult,
+    SyncResult, TotpResult, TwoFactorProvider, ValueResult,
 };
 use nibwarden_platform::{
     paths::{self, PROFILE_VAR, select_profile},
@@ -463,7 +463,9 @@ async fn run(cli: Cli) -> Result<()> {
                 eprintln!("(valid for {}s)", result.remaining);
             }
         }
-        Command::Run { env_file, command } => run_command(&mut client, &env_file, &command).await?,
+        Command::Run { env_file, command } => {
+            run_command(&mut client, grant, &env_file, &command).await?;
+        }
         Command::Generate {
             length,
             special,
@@ -747,10 +749,11 @@ fn print_secret(value: &str, no_newline: bool) -> Result<()> {
 /// replaces this process with `command`.
 async fn run_command(
     client: &mut Client,
+    grant: Option<&GrantToken>,
     env_files: &[PathBuf],
     command: &[OsString],
 ) -> Result<()> {
-    let mut env = child_env(env_files)?;
+    let mut env = child_env(grant, env_files)?;
     let mut resolved = HashMap::<String, Zeroizing<String>>::new();
     for (name, text, reference) in references(&env)? {
         if let Entry::Vacant(entry) = resolved.entry(text) {
@@ -766,12 +769,19 @@ async fn run_command(
 }
 
 /// The environment for a command: ours, then the `--env-file`s.
-fn child_env(env_files: &[PathBuf]) -> Result<Vec<(OsString, OsString)>> {
+fn child_env(
+    grant: Option<&GrantToken>,
+    env_files: &[PathBuf],
+) -> Result<Vec<(OsString, OsString)>> {
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
-        // The command gets the secrets it was given, not the means to read all others. A
-        // grant stays: without it, the command would fall back to the user's own access.
-        .filter(|(key, _)| !access::TOKEN_VARS.iter().any(|v| *key == **v))
+        // The command gets the secrets it was given, not the means to read all others.
+        .filter(|(key, _)| !access::VARS.iter().any(|v| *key == **v))
         .collect();
+    // A grant is passed on, wherever it came from: without it, the command would have the
+    // user's own access.
+    if let Some(grant) = grant {
+        env.push((access::GRANT_VAR.into(), grant.encode().as_str().into()));
+    }
     for path in env_files {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("cannot read {}", path.display()))?;

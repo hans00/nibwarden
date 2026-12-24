@@ -165,6 +165,13 @@ expect_eq "status does not name the account" "$(as "$BOT" status --json | jq -c 
 
 echo "$BOT" >"$TMP/bot.grant"
 expect_eq "a grant in a file" "$(nw --grant-file "$TMP/bot.grant" get Token)" "${V[agents]}"
+# Without the variable, a command started by `run` would have the user's own access.
+expect_eq "... stays with the command run starts" \
+    "$(nw --grant-file "$TMP/bot.grant" run -- "$N" status --json | jq -c '[.state, .email]')" '["unlocked",null]'
+echo "$DEPLOY" >"$TMP/deploy.grant"
+expect_eq "... instead of one in the environment" \
+    "$(NIBWARDEN_GRANT=$BOT NIBWARDEN_GRANT_FILE=$TMP/bot.grant nw --grant-file "$TMP/deploy.grant" run -- "$N" get Token)" \
+    "${V[nested]}"
 expect_fail "a made-up secret" 1 "unknown, expired or revoked" -- as "${BOT%.*}.$(random)" get Token
 expect_fail "a grant sent to another profile" 1 "unknown, expired or revoked" -- as "nwg.home.${BOT#nwg.work.}" get Token
 expect_fail "not a grant" 1 "not a nibwarden grant" -- as Agents get Token
