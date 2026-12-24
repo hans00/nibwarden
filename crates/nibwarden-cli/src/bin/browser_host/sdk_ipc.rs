@@ -16,7 +16,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use bitwarden_ipc::{
     CommunicationBackend, CommunicationBackendReceiver, Endpoint, ErrorKind, HostId,
-    IncomingMessage, InMemorySessionRepository, IpcClient, IpcClientExt as _, IpcClientImpl,
+    InMemorySessionRepository, IncomingMessage, IpcClient, IpcClientExt as _, IpcClientImpl,
     IpcErrorKind, NoiseCryptoProvider, OutgoingMessage, RpcHandler, RpcRequest, RpcRequestInfo,
     Source,
     discover::{DiscoverHandler, DiscoverResponse},

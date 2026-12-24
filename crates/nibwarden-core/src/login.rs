@@ -278,7 +278,10 @@ fn two_factor_required(body: &Value) -> Option<Error> {
 /// for when it is not JSON (a proxy's error page, a rate limit).
 pub(crate) fn identity_error(status: u16, body: &Value, text: &str) -> Error {
     // A refusal carries no secrets, and without this a refused login leaves no trace.
-    let error = body.get("error").and_then(Value::as_str).unwrap_or_default();
+    let error = body
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let description = body
         .get("error_description")
         .and_then(Value::as_str)
@@ -288,7 +291,13 @@ pub(crate) fn identity_error(status: u16, body: &Value, text: &str) -> Error {
     } else {
         String::new()
     };
-    tracing::warn!(status, error, description, excerpt, "the server refused the login");
+    tracing::warn!(
+        status,
+        error,
+        description,
+        excerpt,
+        "the server refused the login"
+    );
     if body.get("error").and_then(|e| e.as_str()) == Some("device_error") {
         let description = body
             .get("error_description")
