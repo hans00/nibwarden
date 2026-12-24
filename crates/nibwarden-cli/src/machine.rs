@@ -10,7 +10,9 @@ use nibwarden_platform::paths;
 use zeroize::Zeroizing;
 
 use crate::{
-    Command, access::MachineLogin, child_env, exec, fill_in, print_items, print_secret, references,
+    Command,
+    access::{MachineLogin, TOKEN_VAR},
+    child_env, exec, fill_in, print_items, print_secret, references,
 };
 
 pub async fn login(login: &MachineLogin) -> Result<MachineAccount> {
@@ -160,6 +162,11 @@ async fn run_command(
     command: &[OsString],
 ) -> Result<()> {
     let mut env = child_env(None, env_files)?;
+    // Empty rather than absent, which is an error to a nibwarden the command starts: with
+    // neither, that would have the user's own access where a daemon runs.
+    if !env.iter().any(|(key, _)| *key == *TOKEN_VAR) {
+        env.push((TOKEN_VAR.into(), OsString::new()));
+    }
     let found = references(&env)?;
     if !found.is_empty() {
         let wanted = found.iter().map(|(_, text, r)| (text.clone(), r));

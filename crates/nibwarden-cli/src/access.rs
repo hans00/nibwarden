@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 
 pub const GRANT_VAR: &str = "NIBWARDEN_GRANT";
 const GRANT_FILE_VAR: &str = "NIBWARDEN_GRANT_FILE";
-const TOKEN_VAR: &str = "NIBWARDEN_ACCESS_TOKEN";
+pub const TOKEN_VAR: &str = "NIBWARDEN_ACCESS_TOKEN";
 const TOKEN_FILE_VAR: &str = "NIBWARDEN_ACCESS_TOKEN_FILE";
 /// Variables `nibwarden run` does not pass on as they are.
 pub const VARS: [&str; 4] = [GRANT_VAR, GRANT_FILE_VAR, TOKEN_VAR, TOKEN_FILE_VAR];
@@ -91,6 +91,9 @@ fn secret(file: Option<&Path>, var: &str) -> Result<Option<Zeroizing<String>>> {
     let text = Zeroizing::new(text);
     let trimmed = Zeroizing::new(text.trim().to_owned());
     if trimmed.is_empty() {
+        if file.is_none() && var == TOKEN_VAR {
+            bail!("{from} is empty (`nibwarden run` does not pass an access token on)");
+        }
         bail!("{from} is empty");
     }
     Ok(Some(trimmed))

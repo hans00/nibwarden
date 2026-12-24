@@ -261,11 +261,18 @@ expect_fail "token: an unknown name" 1 "no " -- sm get Nope
 is_totp "token: totp" "$(sm totp OTP)" "$TOTP_SECRET"
 : >"$TMP/sm-requests"
 expect_eq "token: run, which keeps the token from the command" \
-    "$(A=nw://Prod/DB/value B=nw://Staging/DB/value sm run -- sh -c 'printf %s "$A $B ${NIBWARDEN_ACCESS_TOKEN-none}"')" \
+    "$(A=nw://Prod/DB/value B=nw://Staging/DB/value sm run -- sh -c 'printf %s "$A $B ${NIBWARDEN_ACCESS_TOKEN:-none}"')" \
     "$DB staging-db none"
 expect_eq "... with one listing and one read, and no new login" "$(cut -d/ -f2-3,5- "$TMP/sm-requests" | tr '\n' ' ')" \
     "api/organizations/secrets api/secrets "
 echo "$TOKEN" >"$TMP/token"
+# With an unlocked daemon in reach, which would answer.
+expect_eq "... (the user's own access works here)" "$(XDG_RUNTIME_DIR=$TMP/r nw --profile home get Token)" "${V[home]}"
+for how in "env NIBWARDEN_ACCESS_TOKEN=$TOKEN $N" "$N --access-token-file $TMP/token"; do
+    # shellcheck disable=SC2086
+    expect_fail "token: a nibwarden started by run does not get the user's own access" 1 "does not pass" -- \
+        env XDG_RUNTIME_DIR="$TMP/r" $how run -- "$N" --profile home get Token
+done
 expect_eq "token: from a file" "$(nw --access-token-file "$TMP/token" get DB --folder Staging)" staging-db
 expect_fail "token: vault commands are refused" 1 "does not work with an access token" -- sm lock
 expect_fail "token and grant together" 1 "use one" -- env NIBWARDEN_GRANT="$DEPLOY" NIBWARDEN_ACCESS_TOKEN="$TOKEN" "$N" list

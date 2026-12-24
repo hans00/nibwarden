@@ -243,7 +243,9 @@ one whose value is an SSH private key has
 .B status\fR, \fBlist\fR, \fBget\fR, \fBread\fR, \fBtotp\fR, \fBrun\fR and \fBssh serve
 work with one.
 .B run
-does not pass the token on to the command.
+does not pass the token on to the command, where
+.B nibwarden
+then refuses to work.
 .SH OPTIONS
 .TP
 .BI \-\-profile " name"
